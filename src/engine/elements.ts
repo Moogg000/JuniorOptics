@@ -243,7 +243,7 @@ export function propagate(el: OpticalElement, ray: Ray, hit: Hit): PropagationRe
       el.kind === 'plano-convex' || el.kind === 'plano-concave') {
     const f = p.f ?? 10;
     const y = hit.localPoint.y;
-    const dLocal = normalize(sub(localD, scale({ x: 1, y: 0 }, y / f)));
+    const dLocal = rotate(localD, -y / f);
     segments.push(seg(ray.origin, entry, ray));
     rays.push(nextRay(entry, dirToWorld(el, dLocal), ray));
     return { segments, rays };

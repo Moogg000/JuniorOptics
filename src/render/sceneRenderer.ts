@@ -1,0 +1,105 @@
+/** 场景渲染：网格、光路、像点、光屏命中 */
+import type { Vec2 } from '../engine/vector.js';
+import type { Segment } from '../engine/ray.js';
+import type { ImageMarker } from '../engine/image.js';
+import type { OpticalElement } from '../engine/elements.js';
+import { wavelengthToColor } from '../engine/dispersion.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+
+export const SCALE = 20;      // px / cm
+export const VIEW_W = 800;
+export const VIEW_H = 600;
+export const CX = VIEW_W / 2;
+export const CY = VIEW_H / 2;
+
+export function toPx(p: Vec2): { x: number; y: number } {
+  return { x: CX + p.x * SCALE, y: CY - p.y * SCALE };
+}
+
+function node(tag: string, attrs: Record<string, string>): SVGElement {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  return n;
+}
+
+export function drawGrid(g: SVGGElement): void {
+  for (let x = 0; x <= VIEW_W; x += SCALE) {
+    const major = x % (SCALE * 5) === 0;
+    g.appendChild(node('line', {
+      x1: String(x), y1: '0', x2: String(x), y2: String(VIEW_H),
+      class: major ? 'grid major' : 'grid',
+    }));
+  }
+  for (let y = 0; y <= VIEW_H; y += SCALE) {
+    const major = y % (SCALE * 5) === 0;
+    g.appendChild(node('line', {
+      x1: '0', y1: String(y), x2: String(VIEW_W), y2: String(y),
+      class: major ? 'grid major' : 'grid',
+    }));
+  }
+}
+
+export function clearGroup(g: SVGGElement): void {
+  while (g.firstChild) g.removeChild(g.firstChild);
+}
+
+export function drawSegments(g: SVGGElement, segments: Segment[]): void {
+  clearGroup(g);
+  for (const s of segments) {
+    const a = toPx(s.a);
+    const b = toPx(s.b);
+    g.appendChild(node('line', {
+      x1: a.x.toFixed(2), y1: a.y.toFixed(2),
+      x2: b.x.toFixed(2), y2: b.y.toFixed(2),
+      stroke: wavelengthToColor(s.wavelength),
+      'stroke-width': '1.6',
+      'stroke-opacity': String(Math.max(0.25, Math.min(1, s.intensity))),
+      class: 'ray',
+    }));
+  }
+}
+
+export function drawImages(g: SVGGElement, images: ImageMarker[]): void {
+  clearGroup(g);
+  for (const img of images) {
+    const p = toPx(img.point);
+    g.appendChild(node('circle', {
+      cx: p.x.toFixed(2), cy: p.y.toFixed(2), r: '5',
+      class: `image-marker ${img.type}`,
+    }));
+    const label = node('text', {
+      x: (p.x + 8).toFixed(2), y: (p.y - 8).toFixed(2), class: 'image-label',
+    });
+    label.textContent = img.label;
+    g.appendChild(label);
+  }
+}
+
+/** 光屏命中点：若命中集中则高亮为实像 */
+export function drawScreenHits(
+  g: SVGGElement,
+  hits: Map<string, Vec2[]>,
+  elements: OpticalElement[],
+): void {
+  for (const [id, pts] of hits) {
+    const el = elements.find((e) => e.id === id);
+    if (!el) continue;
+    for (const pt of pts) {
+      const p = toPx(pt);
+      g.appendChild(node('circle', {
+        cx: p.x.toFixed(2), cy: p.y.toFixed(2), r: '2.5', class: 'screen-hit',
+      }));
+    }
+    if (pts.length >= 3) {
+      const c = node('circle', { class: 'screen-glow', r: '10' });
+      // 命中质心
+      const cx = pts.reduce((a, b) => a + b.x, 0) / pts.length;
+      const cy = pts.reduce((a, b) => a + b.y, 0) / pts.length;
+      const p = toPx({ x: cx, y: cy });
+      c.setAttribute('cx', p.x.toFixed(2));
+      c.setAttribute('cy', p.y.toFixed(2));
+      g.appendChild(c);
+    }
+  }
+}

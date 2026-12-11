@@ -1,0 +1,436 @@
+/** 光学元件模型：几何、求交、光线行为、光源发射 */
+import {
+  Vec2, add, sub, scale, dot, length, normalize, rotate, perp,
+} from './vector.js';
+import type { Ray, Segment } from './ray.js';
+import { refractiveIndex, REPRESENTATIVE_WAVELENGTHS } from './dispersion.js';
+
+export type LensKind = 'convex-lens' | 'concave-lens' | 'plano-convex' | 'plano-concave';
+export type MirrorKind = 'plane-mirror' | 'concave-mirror' | 'convex-mirror';
+export type ElementKind =
+  | LensKind | MirrorKind | 'glass-block' | 'prism' | 'point-source' | 'parallel-source' | 'screen';
+
+export type ElementParams = Record<string, number>;
+
+export interface OpticalElement {
+  id: string;
+  kind: ElementKind;
+  position: Vec2;
+  rotation: number; // 弧度
+  params: ElementParams;
+}
+
+export interface Hit {
+  point: Vec2;
+  normal: Vec2;      // 世界坐标，指向入射侧
+  localPoint: Vec2;
+  localNormal: Vec2;
+  distance: number;
+  element: OpticalElement;
+}
+
+export interface PropagationResult {
+  segments: Segment[];
+  rays: Ray[];
+  /** 命中的光屏点（用于实像高亮） */
+  screenHits?: Vec2[];
+}
+
+/* ---------- 坐标转换 ---------- */
+export const worldToLocal = (el: OpticalElement, p: Vec2): Vec2 =>
+  rotate(sub(p, el.position), -el.rotation);
+export const localToWorld = (el: OpticalElement, p: Vec2): Vec2 =>
+  add(el.position, rotate(p, el.rotation));
+export const dirToLocal = (el: OpticalElement, d: Vec2): Vec2 => rotate(d, -el.rotation);
+export const dirToWorld = (el: OpticalElement, d: Vec2): Vec2 => rotate(d, el.rotation);
+
+/* ---------- 光学基础 ---------- */
+export function reflect(d: Vec2, n: Vec2): Vec2 {
+  let nn = n;
+  if (dot(d, nn) > 0) nn = scale(nn, -1);
+  return normalize(sub(d, scale(nn, 2 * dot(d, nn))));
+}
+
+/** 斯涅尔折射；n 为界面法线（指向入射介质）。全反射返回 null */
+export function refract(d: Vec2, n: Vec2, n1: number, n2: number): Vec2 | null {
+  let nn = n;
+  let cosi = -dot(d, nn);
+  if (cosi < 0) { nn = scale(nn, -1); cosi = -dot(d, nn); }
+  const eta = n1 / n2;
+  const k = 1 - eta * eta * (1 - cosi * cosi);
+  if (k < 0) return null;
+  return normalize(add(scale(d, eta), scale(nn, eta * cosi - Math.sqrt(k))));
+}
+
+/* ---------- 多边形介质工具 ---------- */
+export interface PolyHit { t: number; point: Vec2; normal: Vec2; }
+
+/** 射线与多边形（逆时针顶点）求交，返回最近命中 */
+export function rayPolygon(o: Vec2, d: Vec2, poly: Vec2[]): PolyHit | null {
+  let best: PolyHit | null = null;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const e = sub(b, a);
+    const elen = length(e);
+    if (elen < 1e-12) continue;
+    const n = normalize({ x: e.y, y: -e.x }); // 外法线
+    const denom = dot(d, n);
+    if (Math.abs(denom) < 1e-12) continue;
+    const t = dot(sub(a, o), n) / denom;
+    if (t <= 1e-9) continue;
+    const p = add(o, scale(d, t));
+    const along = dot(sub(p, a), normalize(e));
+    if (along < -1e-9 || along > elen + 1e-9) continue;
+    if (!best || t < best.t) best = { t, point: p, normal: n };
+  }
+  return best;
+}
+
+export function pointInPolygon(p: Vec2, poly: Vec2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i];
+    const b = poly[j];
+    if ((a.y > p.y) !== (b.y > p.y) &&
+        p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/* ---------- 各元件的局部几何 ---------- */
+function rectPoly(t: number, w: number): Vec2[] {
+  const hx = t / 2, hy = w / 2;
+  return [
+    { x: -hx, y: -hy }, { x: hx, y: -hy },
+    { x: hx, y: hy }, { x: -hx, y: hy },
+  ];
+}
+
+function prismPoly(A: number, H: number): Vec2[] {
+  const W = 2 * H * Math.tan((A / 2) * Math.PI / 180);
+  return [
+    { x: -W / 2, y: -H / 2 },
+    { x: W / 2, y: -H / 2 },
+    { x: 0, y: H / 2 },
+  ];
+}
+
+/** 薄透镜/平面镜/光屏共用：局部 x=0 的线段 */
+function segmentHit(localO: Vec2, localD: Vec2, halfLen: number): { t: number; point: Vec2 } | null {
+  if (Math.abs(localD.x) < 1e-12) return null;
+  const t = -localO.x / localD.x;
+  if (t <= 1e-9) return null;
+  const p = add(localO, scale(localD, t));
+  if (Math.abs(p.y) > halfLen) return null;
+  return { t, point: p };
+}
+
+/* ---------- 求交 ---------- */
+export function intersect(el: OpticalElement, ray: Ray): Hit | null {
+  const localO = worldToLocal(el, ray.origin);
+  const localD = dirToLocal(el, ray.dir);
+  const p = el.params;
+
+  if (el.kind === 'convex-lens' || el.kind === 'concave-lens' ||
+      el.kind === 'plano-convex' || el.kind === 'plano-concave') {
+    const half = (p.D ?? 6) / 2;
+    const h = segmentHit(localO, localD, half);
+    if (!h) return null;
+    return {
+      point: localToWorld(el, h.point),
+      normal: dirToWorld(el, { x: 1, y: 0 }),
+      localPoint: h.point,
+      localNormal: { x: 1, y: 0 },
+      distance: h.t,
+      element: el,
+    };
+  }
+
+  if (el.kind === 'plane-mirror' || el.kind === 'screen') {
+    const half = (el.kind === 'screen' ? (p.W ?? 8) : (p.L ?? 8)) / 2;
+    const h = segmentHit(localO, localD, half);
+    if (!h) return null;
+    return {
+      point: localToWorld(el, h.point),
+      normal: dirToWorld(el, { x: 1, y: 0 }),
+      localPoint: h.point,
+      localNormal: { x: 1, y: 0 },
+      distance: h.t,
+      element: el,
+    };
+  }
+
+  if (el.kind === 'concave-mirror' || el.kind === 'convex-mirror') {
+    const R = p.R ?? 10;
+    const half = (p.D ?? 8) / 2;
+    const c: Vec2 = { x: R, y: 0 };
+    const oc = sub(localO, c);
+    const b = dot(oc, localD);
+    const cc = dot(oc, oc) - R * R;
+    const disc = b * b - cc;
+    if (disc < 0) return null;
+    const sq = Math.sqrt(disc);
+    const candidates = [-b - sq, -b + sq]
+      .filter((t) => t > 1e-9)
+      .map((t) => add(localO, scale(localD, t)))
+      .filter((pl) => Math.abs(pl.y) <= half)
+      .sort((a, b2) => Math.abs(a.x) - Math.abs(b2.x));
+    for (const pl of candidates) {
+      const nLocal = normalize(sub(pl, c));
+      return {
+        point: localToWorld(el, pl),
+        normal: dirToWorld(el, nLocal),
+        localPoint: pl,
+        localNormal: nLocal,
+        distance: t,
+        element: el,
+      };
+    }
+    return null;
+  }
+
+  if (el.kind === 'glass-block') {
+    const poly = rectPoly(p.t ?? 4, p.w ?? 8);
+    const h = rayPolygon(localO, localD, poly);
+    if (!h) return null;
+    return {
+      point: localToWorld(el, h.point),
+      normal: dirToWorld(el, h.normal),
+      localPoint: h.point,
+      localNormal: h.normal,
+      distance: h.t,
+      element: el,
+    };
+  }
+
+  if (el.kind === 'prism') {
+    const poly = prismPoly(p.A ?? 60, p.H ?? 6);
+    const h = rayPolygon(localO, localD, poly);
+    if (!h) return null;
+    return {
+      point: localToWorld(el, h.point),
+      normal: dirToWorld(el, h.normal),
+      localPoint: h.point,
+      localNormal: h.normal,
+      distance: h.t,
+      element: el,
+    };
+  }
+
+  return null;
+}
+
+/* ---------- 光线行为 ---------- */
+function seg(a: Vec2, b: Vec2, ray: Ray): Segment {
+  return { a, b, wavelength: ray.wavelength, intensity: ray.intensity };
+}
+
+function nextRay(origin: Vec2, dir: Vec2, ray: Ray): Ray {
+  return { origin, dir, wavelength: ray.wavelength, intensity: ray.intensity * 0.995, depth: ray.depth + 1 };
+}
+
+export function propagate(el: OpticalElement, ray: Ray, hit: Hit): PropagationResult {
+  const localO = worldToLocal(el, ray.origin);
+  const localD = dirToLocal(el, ray.dir);
+  const p = el.params;
+  const entry = hit.point;
+  const segments: Segment[] = [];
+  const rays: Ray[] = [];
+
+  // 薄透镜：在透镜平面处按 Δθ = -y/f 偏折
+  if (el.kind === 'convex-lens' || el.kind === 'concave-lens' ||
+      el.kind === 'plano-convex' || el.kind === 'plano-concave') {
+    const f = p.f ?? 10;
+    const y = hit.localPoint.y;
+    const dLocal = normalize(sub(localD, scale({ x: 1, y: 0 }, y / f)));
+    segments.push(seg(ray.origin, entry, ray));
+    rays.push(nextRay(entry, dirToWorld(el, dLocal), ray));
+    return { segments, rays };
+  }
+
+  // 平面镜
+  if (el.kind === 'plane-mirror') {
+    const dLocal = reflect(localD, hit.localNormal);
+    segments.push(seg(ray.origin, entry, ray));
+    rays.push(nextRay(entry, dirToWorld(el, dLocal), ray));
+    return { segments, rays };
+  }
+
+  // 球面镜
+  if (el.kind === 'concave-mirror' || el.kind === 'convex-mirror') {
+    const dLocal = reflect(localD, hit.localNormal);
+    segments.push(seg(ray.origin, entry, ray));
+    rays.push(nextRay(entry, dirToWorld(el, dLocal), ray));
+    return { segments, rays };
+  }
+
+  // 光屏：吸收
+  if (el.kind === 'screen') {
+    segments.push(seg(ray.origin, entry, ray));
+    return { segments, rays, screenHits: [entry] };
+  }
+
+  // 介质（玻璃砖 / 三棱镜）
+  if (el.kind === 'glass-block' || el.kind === 'prism') {
+    const poly = el.kind === 'glass-block'
+      ? rectPoly(p.t ?? 4, p.w ?? 8)
+      : prismPoly(p.A ?? 60, p.H ?? 6);
+    const n2 = el.kind === 'glass-block'
+      ? (p.n ?? 1.5)
+      : refractiveIndex(ray.wavelength);
+
+    const inside = pointInPolygon(localO, poly);
+    if (inside) {
+      const exit = rayPolygon(localO, localD, poly);
+      if (!exit) return { segments, rays };
+      const dOut = refract(localD, exit.normal, n2, 1);
+      const exitWorld = localToWorld(el, exit.point);
+      segments.push(seg(ray.origin, exitWorld, ray));
+      if (dOut) rays.push(nextRay(exitWorld, dirToWorld(el, dOut), ray));
+      return { segments, rays };
+    }
+
+    const inc = rayPolygon(localO, localD, poly);
+    if (!inc) return { segments, rays };
+    const dIn = refract(localD, inc.normal, 1, n2);
+    const incWorld = localToWorld(el, inc.point);
+    segments.push(seg(ray.origin, incWorld, ray));
+    if (!dIn) return { segments, rays };
+
+    const exit = rayPolygon(add(inc.point, scale(dIn, 1e-6)), dIn, poly);
+    if (!exit) return { segments, rays };
+    const exitWorld = localToWorld(el, exit.point);
+    segments.push(seg(incWorld, exitWorld, ray));
+    const dOut = refract(dIn, exit.normal, n2, 1);
+    if (dOut) rays.push(nextRay(exitWorld, dirToWorld(el, dOut), ray));
+    return { segments, rays };
+  }
+
+  return { segments, rays };
+}
+
+/* ---------- 光源发射 ---------- */
+export function emitRays(el: OpticalElement): Ray[] {
+  const rays: Ray[] = [];
+  const p = el.params;
+  const white = !p.wavelength || p.wavelength <= 0;
+  const wavelengths = white ? REPRESENTATIVE_WAVELENGTHS : [p.wavelength];
+
+  if (el.kind === 'point-source') {
+    const n = white ? 8 : 24;
+    const spread = ((p.angle ?? 120) * Math.PI) / 180;
+    for (let i = 0; i < n; i++) {
+      const t = n === 1 ? 0.5 : i / (n - 1);
+      const theta = el.rotation + (t - 0.5) * spread;
+      const dir = { x: Math.cos(theta), y: Math.sin(theta) };
+      for (const w of wavelengths) {
+        rays.push({ origin: { ...el.position }, dir, wavelength: w, intensity: 1, depth: 0 });
+      }
+    }
+    return rays;
+  }
+
+  if (el.kind === 'parallel-source') {
+    const n = white ? 4 : 7;
+    const spacing = p.spacing ?? 1.5;
+    const theta = el.rotation;
+    const dir = { x: Math.cos(theta), y: Math.sin(theta) };
+    const nrm = perp(dir);
+    for (let i = 0; i < n; i++) {
+      const off = (i - (n - 1) / 2) * spacing;
+      const origin = add(el.position, scale(nrm, off));
+      for (const w of wavelengths) {
+        rays.push({ origin, dir, wavelength: w, intensity: 1, depth: 0 });
+      }
+    }
+    return rays;
+  }
+
+  return rays;
+}
+
+/* ---------- 元件元数据（标签、参数范围、默认值） ---------- */
+export interface ParamMeta { label: string; min: number; max: number; step: number; }
+export interface ElementDef {
+  label: string;
+  defaults: ElementParams;
+  params: Record<string, ParamMeta>;
+}
+
+export const ELEMENT_DEFS: Record<Exclude<ElementKind, 'point-source' | 'parallel-source'>, ElementDef> = {
+  'convex-lens': {
+    label: '凸透镜', defaults: { f: 10, D: 6, n: 1.5 },
+    params: { f: { label: '焦距 f (cm)', min: 2, max: 30, step: 0.5 }, D: { label: '口径 D (cm)', min: 2, max: 12, step: 0.5 } },
+  },
+  'concave-lens': {
+    label: '凹透镜', defaults: { f: -10, D: 6, n: 1.5 },
+    params: { f: { label: '焦距 f (cm)', min: -30, max: -2, step: 0.5 }, D: { label: '口径 D (cm)', min: 2, max: 12, step: 0.5 } },
+  },
+  'plano-convex': {
+    label: '平凸透镜', defaults: { f: 12, D: 6, n: 1.5 },
+    params: { f: { label: '焦距 f (cm)', min: 2, max: 30, step: 0.5 }, D: { label: '口径 D (cm)', min: 2, max: 12, step: 0.5 } },
+  },
+  'plano-concave': {
+    label: '平凹透镜', defaults: { f: -12, D: 6, n: 1.5 },
+    params: { f: { label: '焦距 f (cm)', min: -30, max: -2, step: 0.5 }, D: { label: '口径 D (cm)', min: 2, max: 12, step: 0.5 } },
+  },
+  'plane-mirror': {
+    label: '平面镜', defaults: { L: 8 },
+    params: { L: { label: '长度 (cm)', min: 3, max: 20, step: 0.5 } },
+  },
+  'concave-mirror': {
+    label: '凹面镜', defaults: { R: 20, D: 8 },
+    params: { R: { label: '曲率半径 R (cm)', min: 5, max: 40, step: 1 }, D: { label: '口径 D (cm)', min: 3, max: 14, step: 0.5 } },
+  },
+  'convex-mirror': {
+    label: '凸面镜', defaults: { R: -20, D: 8 },
+    params: { R: { label: '曲率半径 R (cm)', min: -40, max: -5, step: 1 }, D: { label: '口径 D (cm)', min: 3, max: 14, step: 0.5 } },
+  },
+  'glass-block': {
+    label: '玻璃砖', defaults: { n: 1.5, t: 4, w: 8 },
+    params: {
+      n: { label: '折射率 n', min: 1, max: 2.2, step: 0.01 },
+      t: { label: '厚度 (cm)', min: 1, max: 10, step: 0.5 },
+      w: { label: '高度 (cm)', min: 3, max: 16, step: 0.5 },
+    },
+  },
+  'prism': {
+    label: '三棱镜', defaults: { A: 60, H: 6 },
+    params: { A: { label: '顶角 A (°)', min: 20, max: 80, step: 1 }, H: { label: '高度 (cm)', min: 3, max: 12, step: 0.5 } },
+  },
+  'screen': {
+    label: '光屏', defaults: { W: 10 },
+    params: { W: { label: '宽度 (cm)', min: 4, max: 20, step: 0.5 } },
+  },
+};
+
+export const SOURCE_DEFS: Record<'point-source' | 'parallel-source', ElementDef> = {
+  'point-source': {
+    label: '点光源', defaults: { wavelength: 0, rays: 24, angle: 120 },
+    params: {
+      wavelength: { label: '波长 (nm，0=白光)', min: 0, max: 700, step: 10 },
+      angle: { label: '张角 (°)', min: 10, max: 360, step: 5 },
+    },
+  },
+  'parallel-source': {
+    label: '平行光源', defaults: { wavelength: 0, rays: 7, spacing: 1.5, angle: 0 },
+    params: {
+      wavelength: { label: '波长 (nm，0=白光)', min: 0, max: 700, step: 10 },
+      spacing: { label: '间距 (cm)', min: 0.5, max: 4, step: 0.1 },
+      angle: { label: '角度 (°)', min: -180, max: 180, step: 1 },
+    },
+  },
+};
+
+export function defaultParams(kind: ElementKind): ElementParams {
+  if (kind === 'point-source' || kind === 'parallel-source') {
+    return { ...SOURCE_DEFS[kind].defaults };
+  }
+  return { ...ELEMENT_DEFS[kind].defaults };
+}
+
+export function elementLabel(kind: ElementKind): string {
+  if (kind === 'point-source' || kind === 'parallel-source') return SOURCE_DEFS[kind].label;
+  return ELEMENT_DEFS[kind].label;
+}

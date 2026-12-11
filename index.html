@@ -8,30 +8,21 @@
   </head>
   <body>
     <div id="app">
-      <!-- 左：光学工具库 -->
       <aside id="toolbox" class="panel">
         <h2>光学工具库</h2>
-        <ul id="tool-list">
-          <li data-tool="convex-lens">凸透镜</li>
-          <li data-tool="concave-lens">凹透镜</li>
-          <li data-tool="plane-mirror">平面镜</li>
-          <li data-tool="glass-block">玻璃砖</li>
-          <li data-tool="prism">三棱镜</li>
-          <li data-tool="point-source">点光源</li>
-          <li data-tool="parallel-source">平行光源</li>
-          <li data-tool="screen">光屏</li>
-        </ul>
-        <p class="hint">点击元件，添加到工作台</p>
+        <ul id="tool-list"></ul>
+        <p class="hint">点击元件添加到工作台；拖拽元件靠近主光轴会自动吸附。</p>
       </aside>
 
-      <!-- 中：工作台 -->
       <main id="stage">
         <svg id="workbench" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid meet">
           <g id="grid"></g>
           <line id="main-axis" x1="0" y1="300" x2="800" y2="300"></line>
-          <text id="axis-label" x="770" y="290">主光轴</text>
-          <g id="elements"></g>
+          <text id="axis-label" x="766" y="290">主光轴</text>
           <g id="rays"></g>
+          <g id="elements"></g>
+          <g id="screen-hits"></g>
+          <g id="images"></g>
         </svg>
         <div id="statusbar">
           <span id="coord">坐标：(0.0, 0.0) cm</span>
@@ -39,7 +30,6 @@
         </div>
       </main>
 
-      <!-- 右：参数 + 计算过程 -->
       <aside id="inspector" class="panel">
         <h2>参数设置</h2>
         <div id="params"><p class="hint">选中元件后显示参数</p></div>

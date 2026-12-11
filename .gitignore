@@ -18,3 +18,5 @@ Thumbs.db
 # 日志
 npm-debug.log*
 yarn-debug.log*
+# 老师任务海报（仅本地保留，不上传）
+要求海报.jpg

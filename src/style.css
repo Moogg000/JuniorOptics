@@ -1,0 +1,98 @@
+:root {
+  --bg: #f5f1e8;
+  --panel: #fffdf7;
+  --ink: #2b2b2b;
+  --muted: #8a8378;
+  --accent: #c0392b;
+  --accent-2: #2a9d8f;
+  --line: #e3dccb;
+  --grid: #e8e2d4;
+  --grid-major: #d8d0bd;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+#app {
+  display: grid;
+  grid-template-columns: 200px 1fr 260px;
+  height: 100vh;
+}
+
+.panel {
+  background: var(--panel);
+  padding: 16px;
+  overflow-y: auto;
+}
+
+#toolbox { border-right: 1px solid var(--line); }
+#inspector { border-left: 1px solid var(--line); }
+
+h2 {
+  font-size: 14px;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+  margin: 12px 0 8px;
+}
+
+#tool-list { list-style: none; margin: 0; padding: 0; }
+#tool-list li {
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  transition: background 0.15s, border-color 0.15s;
+}
+#tool-list li:hover { background: #fbf6ea; border-color: var(--accent-2); }
+
+.hint { font-size: 12px; color: var(--muted); }
+
+#stage { display: flex; flex-direction: column; }
+#workbench {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  background: #fffef9;
+  border-radius: 8px;
+  touch-action: none;
+}
+
+#statusbar {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.grid { stroke: var(--grid); stroke-width: 1; }
+.grid.major { stroke: var(--grid-major); stroke-width: 1; }
+#main-axis {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 8 4;
+  transition: stroke-width 0.15s, stroke 0.15s;
+}
+#main-axis.active { stroke: var(--accent-2); stroke-width: 2.5; }
+#axis-label { font-size: 12px; fill: var(--accent); }
+
+.element { cursor: grab; }
+.element:active { cursor: grabbing; }
+.element .body { fill: rgba(42, 157, 143, 0.12); stroke: var(--accent-2); stroke-width: 2; }
+.element.selected .body { stroke: var(--accent); }
+.element .handle { fill: var(--accent); }
+
+@media (max-width: 900px) {
+  #app { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto; }
+  #toolbox { border-right: none; border-bottom: 1px solid var(--line); }
+  #inspector { border-left: none; border-top: 1px solid var(--line); }
+}

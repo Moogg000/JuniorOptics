@@ -146,3 +146,4 @@ button.danger:hover { background: var(--accent); color: #fff; }
   #toolbox { border-right: none; border-bottom: 1px solid var(--line); }
   #inspector { border-left: none; border-top: 1px solid var(--line); }
 }
+#clear-all { margin-top: 12px; }

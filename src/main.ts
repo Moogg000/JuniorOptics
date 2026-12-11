@@ -208,6 +208,14 @@ buildToolbox(document.getElementById('tool-list') as HTMLUListElement, (kind) =>
 
 drawGrid(document.getElementById('grid') as SVGGElement);
 
+document.getElementById('clear-all')?.addEventListener('click', () => {
+  elements.length = 0;
+  nodes.forEach((n) => n.remove());
+  nodes.clear();
+  selectedId = null;
+  syncAll();
+});
+
 function loadInitial(): void {
   const data = decodeScene(location.hash);
   if (data && data.length > 0) {

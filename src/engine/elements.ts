@@ -388,7 +388,7 @@ export const ELEMENT_DEFS: Record<Exclude<ElementKind, 'point-source' | 'paralle
     params: { R: { label: '曲率半径 R (cm)', min: -40, max: -5, step: 1 }, D: { label: '口径 D (cm)', min: 3, max: 14, step: 0.5 } },
   },
   'glass-block': {
-    label: '玻璃砖', defaults: { n: 1.5, t: 4, w: 8 },
+    label: '玻璃砖', defaults: { n: 1.5, t: 5, w: 8 },
     params: {
       n: { label: '折射率 n', min: 1, max: 2.2, step: 0.01 },
       t: { label: '厚度 (cm)', min: 1, max: 10, step: 0.5 },

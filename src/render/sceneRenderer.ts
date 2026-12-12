@@ -82,6 +82,7 @@ export function drawScreenHits(
   hits: Map<string, Vec2[]>,
   elements: OpticalElement[],
 ): void {
+  clearGroup(g);
   for (const [id, pts] of hits) {
     const el = elements.find((e) => e.id === id);
     if (!el) continue;

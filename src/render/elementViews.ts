@@ -23,18 +23,31 @@ function mirrorArc(R: number, D: number, s: number): string {
   return pts.join(' ');
 }
 
-function lensPath(kind: string, D: number, s: number): string {
-  const rx = 1.6 * s;
+/**
+ * 透镜截面。焦距 |f| 越小 → 曲率越大 → 透镜越胖（半厚度 rx 越大），
+ * 这样拖焦距滑块时能肉眼看到胖瘦变化。
+ */
+function lensPath(kind: string, D: number, f: number, s: number): string {
   const ry = (D / 2) * s;
-  if (kind === 'convex-lens' || kind === 'plano-convex') {
-    // 上凸弧 + 下凸弧（平凸则一侧为直线）
-    const top = kind === 'plano-convex'
-      ? `L ${rx} ${-ry} L ${rx} ${ry}`
-      : `Q 0 ${-ry} ${rx} 0 Q 0 ${ry} ${rx} 0`;
-    return `M ${-rx} 0 ${top} Z`;
+  const absF = Math.max(1, Math.abs(f));
+  const rxCm = Math.min(2.5, Math.max(0.35, (D * D) / (8 * absF)));
+  const rx = rxCm * s;
+
+  if (kind === 'convex-lens') {
+    // 双凸：左右两个凸弧，闭合
+    return `M ${-rx} 0 Q 0 ${-ry} ${rx} 0 Q 0 ${ry} ${-rx} 0 Z`;
   }
-  // 凹透镜：上下边内凹
-  return `M ${-rx} ${-ry} Q ${-0.35 * rx} 0 ${rx} ${-ry} L ${rx} ${ry} Q ${0.35 * rx} 0 ${-rx} ${ry} Z`;
+  if (kind === 'concave-lens') {
+    // 双凹：上下为边缘直线，左右表面内凹
+    const tx = Math.max(1, rx * 0.35);
+    return `M ${-rx} ${-ry} L ${rx} ${-ry} Q ${tx} 0 ${rx} ${ry} L ${-rx} ${ry} Q ${-tx} 0 ${-rx} ${-ry} Z`;
+  }
+  if (kind === 'plano-convex') {
+    // 左平面 + 右凸面
+    return `M ${-rx} ${-ry} L ${-rx} ${ry} Q ${rx} 0 ${-rx} ${-ry} Z`;
+  }
+  // plano-concave：左平面 + 右凹面
+  return `M ${-rx} ${-ry} L ${-rx} ${ry} Q ${rx * 0.15} 0 ${-rx} ${-ry} Z`;
 }
 
 export function createElementNode(el: OpticalElement, s: number): SVGGElement {
@@ -48,7 +61,7 @@ export function createElementNode(el: OpticalElement, s: number): SVGGElement {
     case 'concave-lens':
     case 'plano-convex':
     case 'plano-concave': {
-      g.appendChild(node('path', { class: 'body', d: lensPath(el.kind, p.D ?? 6, s) }));
+      g.appendChild(node('path', { class: 'body', d: lensPath(el.kind, p.D ?? 6, p.f ?? 10, s) }));
       g.appendChild(node('circle', { class: 'handle', cx: '0', cy: '0', r: '2.5' }));
       break;
     }
@@ -67,7 +80,7 @@ export function createElementNode(el: OpticalElement, s: number): SVGGElement {
       break;
     }
     case 'glass-block': {
-      const t = p.t ?? 4, w = p.w ?? 8;
+      const t = p.t ?? 5, w = p.w ?? 8;
       g.appendChild(node('rect', {
         class: 'body', x: `${(-t / 2) * s}`, y: `${(-w / 2) * s}`,
         width: `${t * s}`, height: `${w * s}`,
@@ -109,11 +122,10 @@ export function createElementNode(el: OpticalElement, s: number): SVGGElement {
     case 'parallel-source': {
       const n = p.rays ?? 7;
       const spacing = p.spacing ?? 1.5;
-      const perp = { x: Math.sin(el.rotation), y: Math.cos(el.rotation) };
       for (let i = 0; i < n; i++) {
         const off = (i - (n - 1) / 2) * spacing;
-        const cx = perp.x * off * s;
-        const cy = -perp.y * off * s;
+        const cx = Math.sin(el.rotation) * off * s;
+        const cy = -Math.cos(el.rotation) * off * s;
         g.appendChild(node('line', {
           class: 'ray-hint',
           x1: `${cx - Math.cos(el.rotation) * 1.5 * s}`, y1: `${cy + Math.sin(el.rotation) * 1.5 * s}`,

@@ -343,7 +343,7 @@ export function emitRays(el: OpticalElement): Ray[] {
   }
 
   if (el.kind === 'parallel-source') {
-    const n = white ? 4 : 7;
+    const n = Math.max(2, Math.round(p.rays ?? 7));
     const spacing = p.spacing ?? 1.5;
     const theta = el.rotation;
     const dir = { x: Math.cos(theta), y: Math.sin(theta) };
@@ -399,7 +399,7 @@ export const ELEMENT_DEFS: Record<Exclude<ElementKind, 'point-source' | 'fan-sou
     params: { R: { label: '曲率半径 R (cm)', min: -40, max: -5, step: 1 }, D: { label: '口径 D (cm)', min: 3, max: 14, step: 0.5 } },
   },
   'glass-block': {
-    label: '玻璃砖', defaults: { n: 1.5, t: 5, w: 8 },
+    label: '玻璃砖', defaults: { n: 1.5, t: 5, w: 12 },
     params: {
       n: { label: '折射率 n', min: 1, max: 2.2, step: 0.01 },
       t: { label: '厚度 (cm)', min: 1, max: 10, step: 0.5 },
@@ -435,6 +435,7 @@ export const SOURCE_DEFS: Record<'point-source' | 'fan-source' | 'parallel-sourc
     label: '平行光源', defaults: { wavelength: 0, rays: 7, spacing: 1.5, angle: 0 },
     params: {
       wavelength: { label: '波长 (nm，0=白光)', min: 0, max: 700, step: 10 },
+      rays: { label: '光线数', min: 2, max: 20, step: 1 },
       spacing: { label: '间距 (cm)', min: 0.5, max: 4, step: 0.1 },
       angle: { label: '角度 (°)', min: -180, max: 180, step: 1 },
     },

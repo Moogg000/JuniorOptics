@@ -2,6 +2,7 @@
 import type { ElementKind, OpticalElement, ParamMeta } from '../engine/elements.js';
 import { ELEMENT_DEFS, SOURCE_DEFS, elementLabel } from '../engine/elements.js';
 import type { ImageMarker } from '../engine/image.js';
+import type { Vec2 } from '../engine/vector.js';
 import {
   isLens, objectDistance, imageDistance, lensImageDescription,
 } from '../engine/image.js';
@@ -59,7 +60,7 @@ function fmt(n: number): string {
   return Math.abs(n) < 1e-6 ? '0' : n.toFixed(2);
 }
 
-export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], images: ImageMarker[]): string {
+export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], images: ImageMarker[], screenHits?: Map<string, Vec2[]>): string {
   const p = el.params;
   const pointSource = elements.find((e) => e.kind === 'point-source');
   const parallel = elements.find((e) => e.kind === 'parallel-source');
@@ -77,6 +78,7 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
           <div>物距 u = ${fmt(u)} cm，焦距 f = ${fmt(f)} cm</div>
           <div>1/${fmt(u)} + 1/v = 1/${fmt(f)}</div>
           <div>${vText}</div>
+          ${v !== null && v < 0 ? `<div>（虚像：像在透镜同侧，距离 ${fmt(Math.abs(v))} cm）</div>` : ''}
           <div class="conclusion">成像性质：${desc}（${marker ? marker.label : v !== null && v > 0 ? '实像' : '虚像'}）</div>`;
       }
     }
@@ -147,16 +149,25 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
   }
 
   if (el.kind === 'screen') {
-    return `<div>光屏宽度 ${fmt(p.W ?? 10)} cm</div><p class="hint">移动光屏承接实像，命中点会高亮。</p>`;
+    const hits = screenHits?.get(el.id) ?? [];
+    let html = `<div>光屏宽度 ${fmt(p.W ?? 10)} cm</div>`;
+    if (hits.length > 0) {
+      const cx = hits.reduce((a, b) => a + b.x, 0) / hits.length;
+      const cy = hits.reduce((a, b) => a + b.y, 0) / hits.length;
+      html += `<div>接收到 ${hits.length} 条光线</div><div class="conclusion">像的位置约 (${fmt(cx)}, ${fmt(cy)}) cm</div>`;
+    } else {
+      html += '<p class="hint">移动光屏承接实像，命中点会高亮。</p>';
+    }
+    return html;
   }
 
   return '';
 }
 
-export function renderCalc(container: HTMLElement, el: OpticalElement | null, elements: OpticalElement[], images: ImageMarker[]): void {
+export function renderCalc(container: HTMLElement, el: OpticalElement | null, elements: OpticalElement[], images: ImageMarker[], screenHits?: Map<string, Vec2[]>): void {
   if (!el) {
     container.innerHTML = '<p class="hint">选中工作台中的元件，查看计算过程。</p>';
     return;
   }
-  container.innerHTML = `<h3>${elementLabel(el.kind)} · 计算过程</h3>${buildCalcHtml(el, elements, images)}`;
+  container.innerHTML = `<h3>${elementLabel(el.kind)} · 计算过程</h3>${buildCalcHtml(el, elements, images, screenHits)}`;
 }

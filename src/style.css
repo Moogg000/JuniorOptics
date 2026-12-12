@@ -151,3 +151,21 @@ button.danger:hover { background: var(--accent); color: #fff; }
 .ghost { opacity: 0.55; pointer-events: none; }
 .ghost-line { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; pointer-events: none; }
 #tool-list li.active { border-color: var(--accent); background: #fbf6ea; box-shadow: 0 0 0 1px var(--accent) inset; }
+
+/* overlay：焦点 / 物距像距 / 旋转手柄 / 名称 */
+.overlay { pointer-events: none; }
+.overlay .focus-point { fill: #fff; stroke: var(--accent-2); stroke-width: 1.5; }
+.overlay .focus-label { font-size: 10px; fill: var(--accent-2); }
+.overlay .dist-line { stroke-width: 2; }
+.overlay .dist-label { font-size: 10px; font-style: italic; }
+.overlay .el-name { font-size: 11px; fill: var(--ink); font-weight: 600; }
+.overlay .rotate-handle { pointer-events: auto; cursor: grab; fill: #fff; stroke: var(--accent); stroke-width: 2; }
+.overlay .rotate-handle:active { cursor: grabbing; }
+.overlay .rotate-ring { fill: none; stroke: var(--accent); stroke-dasharray: 3 3; opacity: 0.5; }
+
+.axis-arrow { fill: var(--accent); }
+.axis-tick { font-size: 9px; fill: var(--muted); }
+.dist-line.u { stroke: var(--accent-2); }
+.dist-line.v { stroke: var(--accent); }
+.dist-label.u { fill: var(--accent-2); }
+.dist-label.v { fill: var(--accent); }

@@ -1,9 +1,9 @@
 /** 几何光学实验室 · 主入口 */
 import type { ElementKind, OpticalElement } from './engine/elements.js';
-import { defaultParams } from './engine/elements.js';
+import { defaultParams, elementLabel, localToWorld } from './engine/elements.js';
 import type { Vec2 } from './engine/vector.js';
 import { traceScene } from './engine/trace.js';
-import { computeImages } from './engine/image.js';
+import { computeImages, isLens, objectDistance, imageDistance, axialPoint } from './engine/image.js';
 import type { ImageMarker } from './engine/image.js';
 import { encodeScene, decodeScene, nextId } from './engine/scene.js';
 import { createElementNode } from './render/elementViews.js';
@@ -21,22 +21,37 @@ const raysGroup = document.getElementById('rays') as SVGGElement;
 const imagesGroup = document.getElementById('images') as SVGGElement;
 const screenGroup = document.getElementById('screen-hits') as SVGGElement;
 const ghostGroup = document.getElementById('ghost') as SVGGElement;
+const overlayGroup = document.getElementById('overlay') as SVGGElement;
 const paramsEl = document.getElementById('params') as HTMLDivElement;
 const calcEl = document.getElementById('calc') as HTMLDivElement;
 const coordEl = document.getElementById('coord') as HTMLSpanElement;
 const snapHintEl = document.getElementById('snap-hint') as HTMLSpanElement;
 const axisLine = document.getElementById('main-axis') as SVGLineElement;
 
-const SNAP = 0.5; // cm
+const SNAP = 1.5; // cm（吸附手感更大）
 
 const elements: OpticalElement[] = [];
 const nodes = new Map<string, SVGGElement>();
 let selectedId: string | null = null;
 let draggingId: string | null = null;
+let rotatingId: string | null = null;
 const dragOffset = { x: 0, y: 0 };
-
-/** 放置模式：当前待放置的工具（null 表示未在放置） */
 let placing: ElementKind | null = null;
+
+/* ---------- SVG 小工具 ---------- */
+function svgEl(tag: string, attrs: Record<string, string>): SVGElement {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  return n;
+}
+function circle(x: number, y: number, r: number, cls: string): SVGCircleElement {
+  return svgEl('circle', { cx: x.toFixed(2), cy: y.toFixed(2), r: String(r), class: cls }) as SVGCircleElement;
+}
+function text(x: number, y: number, content: string, cls: string): SVGTextElement {
+  const t = svgEl('text', { x: x.toFixed(2), y: y.toFixed(2), class: cls }) as SVGTextElement;
+  t.textContent = content;
+  return t;
+}
 
 /* ---------- 坐标 ---------- */
 function eventToCm(e: PointerEvent): Vec2 {
@@ -64,7 +79,6 @@ function ensureNode(el: OpticalElement): SVGGElement {
   }
   return node;
 }
-
 function updateNodeTransform(el: OpticalElement): void {
   const node = nodes.get(el.id);
   if (!node) return;
@@ -72,7 +86,6 @@ function updateNodeTransform(el: OpticalElement): void {
   const deg = (-el.rotation * 180) / Math.PI;
   node.setAttribute('transform', `translate(${p.x.toFixed(2)} ${p.y.toFixed(2)}) rotate(${deg.toFixed(2)})`);
 }
-
 function rebuildNode(el: OpticalElement): void {
   const old = nodes.get(el.id);
   const node = createElementNode(el, SCALE);
@@ -82,9 +95,65 @@ function rebuildNode(el: OpticalElement): void {
   updateNodeTransform(el);
   if (selectedId === el.id) node.classList.add('selected');
 }
-
 function findEl(id: string | null): OpticalElement | undefined {
   return elements.find((e) => e.id === id);
+}
+
+/* ---------- overlay：焦点 / 物距像距 / 名称 / 旋转手柄 ---------- */
+function drawDistLine(a: Vec2, b: Vec2, label: string, cls: string): void {
+  const pa = toPx(a);
+  const pb = toPx(b);
+  overlayGroup.appendChild(svgEl('line', {
+    x1: pa.x.toFixed(2), y1: pa.y.toFixed(2), x2: pb.x.toFixed(2), y2: pb.y.toFixed(2),
+    class: `dist-line ${cls}`,
+  }));
+  overlayGroup.appendChild(text((pa.x + pb.x) / 2, (pa.y + pb.y) / 2 - 4, label, `dist-label ${cls}`));
+}
+
+function drawOverlay(): void {
+  clearGroup(overlayGroup);
+  const sel = findEl(selectedId);
+  if (!sel) return;
+  const p = toPx(sel.position);
+
+  // 名称
+  overlayGroup.appendChild(text(p.x + 6, p.y - 10, elementLabel(sel.kind), 'el-name'));
+
+  // 焦距
+  let f: number | null = null;
+  if (isLens(sel.kind)) f = sel.params.f ?? 10;
+  else if (sel.kind === 'concave-mirror' || sel.kind === 'convex-mirror') f = (sel.params.R ?? 20) / 2;
+
+  if (f !== null && Math.abs(f) > 1e-6) {
+    const marks: Array<[number, string]> = [[f, 'F'], [2 * f, '2F']];
+    if (isLens(sel.kind)) marks.push([-f, 'F'], [-2 * f, '2F']);
+    for (const [d, label] of marks) {
+      const wp = localToWorld(sel, { x: d, y: 0 });
+      const q = toPx(wp);
+      overlayGroup.appendChild(circle(q.x, q.y, 3, 'focus-point'));
+      overlayGroup.appendChild(text(q.x + 4, q.y - 4, label, 'focus-label'));
+    }
+    // 物距 u / 像距 v
+    const src = elements.find((e) => e.kind === 'point-source' || e.kind === 'fan-source');
+    if (src) {
+      const u = objectDistance(sel, src.position);
+      if (u > 1e-6) {
+        const v = imageDistance(f, u);
+        drawDistLine(src.position, sel.position, `u=${u.toFixed(1)}`, 'u');
+        if (v !== null && Number.isFinite(v)) {
+          drawDistLine(sel.position, axialPoint(sel, v), `v=${v.toFixed(1)}`, 'v');
+        }
+      }
+    }
+  }
+
+  // 旋转手柄
+  const handleR = Math.max(3, ((sel.params.D ?? sel.params.w ?? sel.params.W ?? 6) / 2) + 1.5);
+  const hp = toPx(localToWorld(sel, { x: 0, y: -handleR }));
+  overlayGroup.appendChild(circle(hp.x, hp.y, 9, 'rotate-ring'));
+  const handle = circle(hp.x, hp.y, 6, 'rotate-handle');
+  handle.setAttribute('data-id', sel.id);
+  overlayGroup.appendChild(handle);
 }
 
 /* ---------- 渲染 ---------- */
@@ -95,7 +164,8 @@ function refreshOptics(): void {
   drawImages(imagesGroup, images);
   drawScreenHits(screenGroup, result.screenHits, elements);
   const sel = findEl(selectedId);
-  renderCalc(calcEl, sel ?? null, elements, images);
+  renderCalc(calcEl, sel ?? null, elements, images, result.screenHits);
+  drawOverlay();
   history.replaceState(null, '', `#config=${encodeScene(elements)}`);
 }
 
@@ -108,16 +178,8 @@ function refreshInspector(): void {
   renderInspector(
     paramsEl,
     sel,
-    (key, val) => {
-      sel.params[key] = val;
-      rebuildNode(sel);
-      refreshOptics();
-    },
-    (deg) => {
-      sel.rotation = (deg * Math.PI) / 180;
-      updateNodeTransform(sel);
-      refreshOptics();
-    },
+    (key, val) => { sel.params[key] = val; rebuildNode(sel); refreshOptics(); },
+    (deg) => { sel.rotation = (deg * Math.PI) / 180; updateNodeTransform(sel); refreshOptics(); },
     () => removeElement(sel.id),
   );
 }
@@ -140,8 +202,7 @@ function select(id: string | null): void {
 
 function addElement(kind: ElementKind, pos?: Vec2, rotDeg?: number, params?: Record<string, number>): OpticalElement {
   const el: OpticalElement = {
-    id: nextId(),
-    kind,
+    id: nextId(), kind,
     position: pos ?? { x: 0, y: 0 },
     rotation: ((rotDeg ?? 0) * Math.PI) / 180,
     params: params ?? defaultParams(kind),
@@ -168,14 +229,12 @@ function updateToolboxHighlight(): void {
     li.classList.toggle('active', placing === (li as HTMLElement).dataset.tool);
   });
 }
-
 function setPlacing(kind: ElementKind | null): void {
   placing = kind;
   clearGroup(ghostGroup);
   updateToolboxHighlight();
   snapHintEl.textContent = kind ? '放置模式：点击画布放置（Esc 取消）' : '';
 }
-
 function drawGhost(cm: Vec2 | null): void {
   clearGroup(ghostGroup);
   if (!placing || !cm) return;
@@ -188,7 +247,6 @@ function drawGhost(cm: Vec2 | null): void {
   ghost.setAttribute('transform', `translate(${p.x.toFixed(2)} ${p.y.toFixed(2)})`);
   ghostGroup.appendChild(ghost);
 }
-
 svg.addEventListener('pointerdown', (e) => {
   if (!placing) return;
   e.stopPropagation();
@@ -200,9 +258,20 @@ svg.addEventListener('pointerdown', (e) => {
   window.setTimeout(() => { if (!placing) snapHintEl.textContent = ''; }, 1200);
 });
 
-/* ---------- 交互：拖拽 + 吸附 ---------- */
+/* ---------- 旋转手柄拖拽 ---------- */
+overlayGroup.addEventListener('pointerdown', (e) => {
+  const target = (e.target as Element).closest('.rotate-handle') as SVGCircleElement | null;
+  const id = target?.getAttribute('data-id');
+  const el = findEl(id);
+  if (!el) return;
+  rotatingId = el.id;
+  e.stopPropagation();
+  try { target?.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+});
+
+/* ---------- 拖拽 + 吸附 ---------- */
 elementsGroup.addEventListener('pointerdown', (e) => {
-  if (placing) return; // 放置模式下不选元件
+  if (placing) return;
   const target = (e.target as Element).closest('.element') as SVGGElement | null;
   const id = target?.getAttribute('data-id');
   const el = findEl(id);
@@ -219,6 +288,16 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
   const cm = eventToCm(e);
   coordEl.textContent = `坐标：(${cm.x.toFixed(1)}, ${cm.y.toFixed(1)}) cm`;
   if (placing) { drawGhost(cm); return; }
+  if (rotatingId) {
+    const el = findEl(rotatingId);
+    if (!el) return;
+    let ang = Math.atan2(cm.y - el.position.y, cm.x - el.position.x) + Math.PI / 2;
+    if (!e.shiftKey) { const step = Math.PI / 12; ang = Math.round(ang / step) * step; }
+    el.rotation = ang;
+    updateNodeTransform(el);
+    refreshOptics();
+    return;
+  }
   if (!draggingId) return;
   const el = findEl(draggingId);
   if (!el) return;
@@ -233,8 +312,9 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
 
 window.addEventListener('pointerup', () => {
   draggingId = null;
+  rotatingId = null;
   axisLine.classList.remove('active');
-  snapHintEl.textContent = '';
+  if (!placing) snapHintEl.textContent = '';
 });
 
 window.addEventListener('keydown', (e) => {
@@ -250,9 +330,7 @@ window.addEventListener('keydown', (e) => {
 buildToolbox(document.getElementById('tool-list') as HTMLUListElement, (kind) => {
   setPlacing(placing === kind ? null : kind);
 });
-
 drawGrid(document.getElementById('grid') as SVGGElement);
-
 document.getElementById('clear-all')?.addEventListener('click', () => {
   elements.length = 0;
   nodes.forEach((n) => n.remove());
@@ -267,11 +345,9 @@ function loadInitial(): void {
   if (data && data.length > 0) {
     for (const d of data) {
       elements.push({
-        id: nextId(),
-        kind: d.kind,
+        id: nextId(), kind: d.kind,
         position: { x: d.pos[0], y: d.pos[1] },
-        rotation: d.rot,
-        params: { ...d.params },
+        rotation: d.rot, params: { ...d.params },
       });
     }
     syncAll();

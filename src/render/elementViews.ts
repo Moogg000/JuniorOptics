@@ -80,7 +80,7 @@ export function createElementNode(el: OpticalElement, s: number): SVGGElement {
       break;
     }
     case 'glass-block': {
-      const t = p.t ?? 5, w = p.w ?? 8;
+      const t = p.t ?? 5, w = p.w ?? 12;
       g.appendChild(node('rect', {
         class: 'body', x: `${(-t / 2) * s}`, y: `${(-w / 2) * s}`,
         width: `${t * s}`, height: `${w * s}`,

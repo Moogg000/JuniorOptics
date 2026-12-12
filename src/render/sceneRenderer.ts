@@ -38,6 +38,21 @@ export function drawGrid(g: SVGGElement): void {
       class: major ? 'grid major' : 'grid',
     }));
   }
+  // 坐标刻度（每 5 cm）
+  for (let x = 0; x <= VIEW_W; x += SCALE * 5) {
+    const cm = (x - CX) / SCALE;
+    if (cm === 0) continue;
+    const t = node('text', { x: String(x + 2), y: String(CY + 12), class: 'axis-tick' }) as SVGTextElement;
+    t.textContent = String(cm);
+    g.appendChild(t);
+  }
+  for (let y = 0; y <= VIEW_H; y += SCALE * 5) {
+    const cm = (CY - y) / SCALE;
+    if (cm === 0) continue;
+    const t = node('text', { x: String(CX + 4), y: String(y + 10), class: 'axis-tick' }) as SVGTextElement;
+    t.textContent = String(cm);
+    g.appendChild(t);
+  }
 }
 
 export function clearGroup(g: SVGGElement): void {

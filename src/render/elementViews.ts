@@ -34,8 +34,9 @@ function lensPath(kind: string, D: number, f: number, s: number): string {
   const rx = rxCm * s;
 
   if (kind === 'convex-lens') {
-    // 双凸：左右两个凸弧，闭合
-    return `M ${-rx} 0 Q 0 ${-ry} ${rx} 0 Q 0 ${ry} ${-rx} 0 Z`;
+    // 双凸：竖直方向占满口径 D（半径 ry = D/2），左右表面外凸、上下端收薄。
+    // 二次贝塞尔拱高为控制点偏移的一半，控制点取 ±2rx 才能到达 ±rx。
+    return `M 0 ${-ry} Q ${2 * rx} 0 0 ${ry} Q ${-2 * rx} 0 0 ${-ry} Z`;
   }
   if (kind === 'concave-lens') {
     // 双凹：上下为边缘直线，左右表面内凹

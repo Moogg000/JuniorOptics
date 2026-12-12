@@ -187,6 +187,14 @@ button.danger:hover { background: var(--accent); color: #fff; }
 .overlay .rotate-handle:active { cursor: grabbing; }
 .overlay .rotate-ring { fill: none; stroke: var(--accent); stroke-dasharray: 3 3; opacity: 0.5; }
 
+/* 画布文字不可选中 / 不可拖拽，避免拖动元件时误选刻度文字触发浏览器搜索 */
+#workbench text {
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+#grid { pointer-events: none; }
+
 .axis-arrow { fill: var(--accent); }
 .axis-tick { font-size: 9px; fill: var(--muted); }
 .dist-line.u { stroke: var(--accent-2); }

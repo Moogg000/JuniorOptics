@@ -48,6 +48,7 @@ const screenViewInfo = must<HTMLDivElement>('screen-view-info');
 const toggleLensBtn = must<HTMLButtonElement>('toggle-lens');
 
 const SNAP = 1.5; // cm（吸附手感更大）
+const FOCUS_SNAP = 0.5; // cm：F 光源教学场景中关键物/像距的吸附范围
 
 /* ---------- 工作台视图（缩放 / 平移） ---------- */
 const view: ViewState = { scale: 1, cx: BASE_W / 2, cy: BASE_H / 2 };
@@ -136,6 +137,60 @@ function snapToAxis(p: Vec2): { pos: Vec2; snapped: 'axis' | 'origin' | null } {
   if (Math.abs(y) <= SNAP) { y = 0; snapped = 'axis'; }
   if (Math.abs(x) <= SNAP && Math.abs(y) <= SNAP) { x = 0; snapped = 'origin'; }
   return { pos: { x, y }, snapped };
+}
+
+/**
+ * F 光源教学辅助：当拖动 F、透镜或光屏时，吸附到可在光屏上成像的教学位置。
+ * 注意 u = f 时像在无穷远，因此光屏不吸附到 v = f；等大倒立像为 u = v = 2f。
+ * 吸附只沿透镜主轴修正，因此不改变用户已经摆好的高度关系。
+ */
+function snapFImageDistance(el: OpticalElement, raw: Vec2): { pos: Vec2; hint: string | null } {
+  const fSource = elements.find((e) => e.kind === 'f-source');
+  const lens = elements.find((e) => isLens(e.kind));
+  if (!fSource || !lens || !['f-source', 'screen', 'convex-lens', 'concave-lens', 'plano-convex', 'plano-concave'].includes(el.kind)) {
+    return { pos: raw, hint: null };
+  }
+  const f = Math.abs(lens.params.f ?? 10);
+  if (f < 1e-6) return { pos: raw, hint: null };
+  const objectTargets = [f, 2 * f];
+  const screenTargets = [2 * f];
+  const nearest = (value: number, targets: number[]): number | null => {
+    const candidate = targets.reduce((best, target) => Math.abs(value - target) < Math.abs(value - best) ? target : best, targets[0]);
+    return Math.abs(value - candidate) <= FOCUS_SNAP ? candidate : null;
+  };
+
+  if (el.kind === 'f-source') {
+    const local = worldToLocal(lens, raw);
+    const target = nearest(-local.x, objectTargets);
+    return target === null ? { pos: raw, hint: null } : {
+      pos: localToWorld(lens, { x: -target, y: local.y }), hint: `F 光源已吸附：物距 u=${target.toFixed(1)} cm`,
+    };
+  }
+  if (el.kind === 'screen') {
+    const local = worldToLocal(lens, raw);
+    const target = nearest(local.x, screenTargets);
+    return target === null ? { pos: raw, hint: null } : {
+      pos: localToWorld(lens, { x: target, y: local.y }), hint: `光屏已吸附：像距 v=${target.toFixed(1)} cm`,
+    };
+  }
+
+  // 移动透镜时，同时检查相对 F 光源的 u 和相对光屏的 v，取需要移动最少的一项。
+  const sourceLocal = worldToLocal({ ...lens, position: raw }, fSource.position);
+  const candidates: Array<{ delta: number; target: number; label: 'u' | 'v' }> = [];
+  const uTarget = nearest(-sourceLocal.x, objectTargets);
+  if (uTarget !== null) candidates.push({ delta: sourceLocal.x + uTarget, target: uTarget, label: 'u' });
+  const screen = elements.find((e) => e.kind === 'screen');
+  if (screen) {
+    const screenLocal = worldToLocal({ ...lens, position: raw }, screen.position);
+    const vTarget = nearest(screenLocal.x, screenTargets);
+    if (vTarget !== null) candidates.push({ delta: screenLocal.x - vTarget, target: vTarget, label: 'v' });
+  }
+  if (!candidates.length) return { pos: raw, hint: null };
+  const best = candidates.reduce((a, b) => Math.abs(a.delta) <= Math.abs(b.delta) ? a : b);
+  return {
+    pos: localToWorld({ ...lens, position: raw }, { x: best.delta, y: 0 }),
+    hint: `透镜已吸附：${best.label === 'u' ? '物距 u' : '像距 v'}=${best.target.toFixed(1)} cm`,
+  };
 }
 
 /* ---------- 元件节点 ---------- */
@@ -501,11 +556,12 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
   const el = findEl(draggingId);
   if (!el) return;
   const raw = { x: cm.x + dragOffset.x, y: cm.y + dragOffset.y };
-  const { pos, snapped } = snapToAxis(raw);
+  const fSnap = snapFImageDistance(el, raw);
+  const { pos, snapped } = snapToAxis(fSnap.pos);
   el.position = pos;
   updateNodeTransform(el);
   axisLine.classList.toggle('active', snapped !== null);
-  snapHintEl.textContent = snapped === 'origin' ? '已吸附到原点' : snapped === 'axis' ? '已吸附到主光轴' : '';
+  snapHintEl.textContent = fSnap.hint ?? (snapped === 'origin' ? '已吸附到原点' : snapped === 'axis' ? '已吸附到主光轴' : '');
   refreshOptics();
 });
 

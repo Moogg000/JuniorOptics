@@ -1,4 +1,6 @@
 /** 右侧参数面板 + 计算过程 */
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import type { ElementKind, OpticalElement, ParamMeta } from '../engine/elements.js';
 import {
   ELEMENT_DEFS, SOURCE_DEFS, elementLabel, emitRays, refractionReading, prismDeviation,
@@ -94,6 +96,17 @@ function fmt(n: number): string {
   return Math.abs(n) < 1e-6 ? '0' : n.toFixed(2);
 }
 
+/** 输出待 KaTeX 渲染的行间公式。 */
+function math(tex: string): string {
+  return `<div class="formula" data-tex="${tex}"></div>`;
+}
+
+function renderMath(container: HTMLElement): void {
+  container.querySelectorAll<HTMLElement>('[data-tex]').forEach((node) => {
+    katex.render(node.dataset.tex ?? '', node, { displayMode: true, throwOnError: false });
+  });
+}
+
 export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], images: ImageMarker[], screenHits?: Map<string, Vec2[]>): string {
   const p = el.params;
   // 点光源与扇形光源都从一点发光，成像计算一视同仁（与 computeImages 保持一致）
@@ -109,49 +122,49 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
       if (u > 1e-6) {
         const v = imageDistance(f, u);
         const desc = lensImageDescription(f, u);
-        const vText = v === null ? 'v → ∞（不成像）' : `${fmt(1 / f - 1 / u)} = ${fmt(1 / (v))} → v = ${fmt(v)} cm`;
-        return `<div class="formula">1/u + 1/v = 1/f</div>
+        const vText = v === null ? `${math('v \\to \\infty')}（不成像）` : math(`${fmt(1 / f - 1 / u)} = \\frac{1}{v} \\Rightarrow v = ${fmt(v)}\\,\\mathrm{cm}`);
+        return `${math('\\frac{1}{u} + \\frac{1}{v} = \\frac{1}{f}')}
           <div>物距 u = ${fmt(u)} cm，焦距 f = ${fmt(f)} cm</div>
-          <div>1/${fmt(u)} + 1/v = 1/${fmt(f)}</div>
+          ${math(`\\frac{1}{${fmt(u)}} + \\frac{1}{v} = \\frac{1}{${fmt(f)}}`)}
           <div>${vText}</div>
           ${v !== null && v < 0 ? `<div>（虚像：像在透镜同侧，距离 ${fmt(Math.abs(v))} cm）</div>` : ''}
-          ${v !== null ? `<div>放大率 |m| = |v/u| = ${fmt(Math.abs(v / u))}</div>` : ''}
+          ${v !== null ? math(`|m| = \\left|\\frac{v}{u}\\right| = ${fmt(Math.abs(v / u))}`) : ''}
           <div class="conclusion">成像性质：${desc}（${marker ? marker.label : v !== null && v > 0 ? '实像' : '虚像'}）</div>`;
       }
     }
     if (parallel) {
       return `<div class="formula">平行光经透镜会聚于焦点</div>
         <div>焦距 f = ${fmt(f)} cm</div>
-        <div class="conclusion">像距 v = f = ${fmt(f)} cm（实像/焦点）</div>`;
+        <div class="conclusion">${math(`v = f = ${fmt(f)}\\,\\mathrm{cm}`)}（实像/焦点）</div>`;
     }
-    return `<div class="formula">1/u + 1/v = 1/f</div><div>焦距 f = ${fmt(f)} cm</div><p class="hint">添加点光源、扇形光源或平行光后显示成像计算。</p>`;
+    return `${math('\\frac{1}{u} + \\frac{1}{v} = \\frac{1}{f}')}<div>焦距 f = ${fmt(f)} cm</div><p class="hint">添加点光源、扇形光源或平行光后显示成像计算。</p>`;
   }
 
   if (el.kind === 'plane-mirror') {
     if (pointSource) {
       const u = objectDistance(el, pointSource.position);
-      return `<div class="formula">反射角 = 入射角</div>
+      return `${math('\\theta_r = \\theta_i')}
         <div>像与物关于镜面对称</div>
-        <div>物距 = 像距 = ${fmt(Math.abs(u))} cm</div>
+        ${math(`d_{\\mathrm{object}} = d_{\\mathrm{image}} = ${fmt(Math.abs(u))}\\,\\mathrm{cm}`)}
         <div class="conclusion">正立、等大的虚像</div>`;
     }
-    return `<div class="formula">反射角 = 入射角</div><div class="conclusion">像与物关于镜面对称，等大虚像</div>`;
+    return `${math('\\theta_r = \\theta_i')}<div class="conclusion">像与物关于镜面对称，等大虚像</div>`;
   }
 
   if (el.kind === 'concave-mirror' || el.kind === 'convex-mirror') {
     const R = p.R ?? 20;
     const f = R / 2;
-    let extend = `<div class="formula">f = R/2 = ${fmt(R)}/2 = ${fmt(f)} cm</div>`;
+    let extend = math(`f = \\frac{R}{2} = \\frac{${fmt(R)}}{2} = ${fmt(f)}\\,\\mathrm{cm}`);
     if (pointSource) {
       const u = objectDistance(el, pointSource.position);
       if (u > 1e-6) {
         const v = imageDistance(f, u);
         extend += `<div>物距 u = ${fmt(u)} cm</div>
-          <div>1/${fmt(u)} + 1/v = 1/${fmt(f)}</div>
+          ${math(`\\frac{1}{${fmt(u)}} + \\frac{1}{v} = \\frac{1}{${fmt(f)}}`)}
           <div class="conclusion">${v !== null && v > 0 ? '实像' : '虚像'}${v !== null ? `，像距 v = ${fmt(v)} cm` : ''}</div>`;
       }
     }
-    return `<div class="formula">反射角 = 入射角</div>
+    return `${math('\\theta_r = \\theta_i')}
       <details class="extend"><summary>拓展：球面镜成像公式（选学）</summary>${extend}</details>`;
   }
 
@@ -160,11 +173,11 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
     let html = `<div class="formula">光从空气进入玻璃：折射角 &lt; 入射角</div>
       <div>折射率 n = ${fmt(p.n ?? 1.5)}，厚度 ${fmt(p.t ?? 4)} cm</div>`;
     if (reading) {
-      html += `<div>入射角 θ₁ = ${fmt(reading.incident)}°，折射角 θ₂ = ${fmt(reading.refracted)}°</div>`;
+      html += math(`\\theta_1 = ${fmt(reading.incident)}^\\circ,\\quad \\theta_2 = ${fmt(reading.refracted)}^\\circ`);
       if (reading.exit === null) {
         html += '<div class="conclusion">光线没有穿出玻璃（在界面上被反射）</div>';
       } else {
-        html += `<div>出射角 θ₃ = ${fmt(reading.exit)}°</div>
+        html += `${math(`\\theta_3 = ${fmt(reading.exit)}^\\circ`)}
           <div class="conclusion">出射光与入射光平行，侧移 ${fmt(reading.lateralShift ?? 0)} cm</div>`;
       }
     } else {
@@ -178,7 +191,7 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
     let html = `<div class="formula">白光通过三棱镜发生色散</div>
       <div>顶角 A = ${fmt(p.A ?? 60)}°，高度 ${fmt(p.H ?? 6)} cm</div>`;
     if (devs) {
-      html += `<div>偏向角：红光约 ${fmt(devs.red)}°，紫光约 ${fmt(devs.violet)}°</div>
+      html += `${math(`\\delta_{\\mathrm{red}} \\approx ${fmt(devs.red)}^\\circ,\\quad \\delta_{\\mathrm{violet}} \\approx ${fmt(devs.violet)}^\\circ`)}
         <div class="conclusion">紫光偏折最大，红光偏折最小</div>`;
     } else {
       html += '<p class="hint">移动光源，让光线射入三棱镜后显示偏向角。</p>';
@@ -234,4 +247,5 @@ export function renderCalc(container: HTMLElement, el: OpticalElement | null, el
     return;
   }
   container.innerHTML = `<h3>${elementLabel(el.kind)} · 计算过程</h3>${buildCalcHtml(el, elements, images, screenHits)}`;
+  renderMath(container);
 }

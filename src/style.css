@@ -44,7 +44,10 @@ h2 {
 
 h3 { font-size: 13px; margin: 8px 0; }
 
-#tool-list { list-style: none; margin: 0; padding: 0; }
+#tool-list { margin: 0; padding: 0; }
+.tool-group { margin: 0 0 13px; }
+.tool-group h3 { color: var(--muted); font-size: 12px; letter-spacing: 0.06em; margin: 0 0 6px; }
+.tool-group ul { list-style: none; margin: 0; padding: 0; }
 #tool-list li {
   padding: 8px 10px;
   margin-bottom: 6px;
@@ -145,13 +148,15 @@ button.danger {
 button.danger:hover { background: var(--accent); color: #fff; }
 
 .formula {
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   background: #f3ecdd;
   border-radius: 6px;
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: 14px;
   margin-bottom: 6px;
+  overflow-x: auto;
 }
+.formula .katex-display { margin: 0; }
+.formula .katex { font-size: 1em; }
 .conclusion { color: var(--accent); font-weight: 600; margin-top: 6px; }
 
 .extend { margin: 6px 0; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
@@ -167,7 +172,9 @@ button.danger:hover { background: var(--accent); color: #fff; }
   /* 触控目标放大 */
   .overlay .rotate-handle { r: 11; }
   .overlay .rotate-ring { r: 13; }
-  #tool-list { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+  #tool-list { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 4px; }
+  .tool-group { flex: 0 0 auto; margin: 0; }
+  .tool-group ul { display: flex; gap: 6px; }
   #tool-list li { flex: 0 0 auto; white-space: nowrap; margin-bottom: 0; }
 }
 #clear-all { margin-top: 12px; }

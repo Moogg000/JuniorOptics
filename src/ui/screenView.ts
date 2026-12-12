@@ -33,7 +33,13 @@ export function renderScreenView(
     svg.style.display = 'none';
     const hasF = elements.some((e) => e.kind === 'f-source');
     const hasLens = elements.some((e) => isLensKind(e.kind));
-    infoEl.innerHTML = !hasF && !hasLens
+    const lens = elements.find((e) => isLensKind(e.kind));
+    const fSource = elements.find((e) => e.kind === 'f-source');
+    const u = lens && fSource ? -((fSource.position.x - lens.position.x) * Math.cos(lens.rotation) + (fSource.position.y - lens.position.y) * Math.sin(lens.rotation)) : null;
+    const f = lens ? Math.abs(lens.params.f ?? 10) : 0;
+    infoEl.innerHTML = u !== null && Math.abs(u - f) < 1e-6
+      ? '<p class="hint">F 光源位于焦点：出射光平行，像在无穷远，光屏无法接到像。等大倒立实像应放在 u = v = 2f。</p>'
+      : !hasF && !hasLens
       ? '<p class="hint">添加 F 光源和透镜后显示屏上成像。</p>'
       : !hasF ? '<p class="hint">添加 F 光源后显示成像预览。</p>'
       : '<p class="hint">添加透镜后显示成像预览。</p>';

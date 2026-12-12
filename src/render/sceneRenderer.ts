@@ -35,8 +35,7 @@ export function drawGrid(
   const cx0 = Math.ceil((x0 - CX) / SCALE);
   const cx1 = Math.floor((x1 - CX) / SCALE);
   for (let cm = cx0; cm <= cx1; cm++) {
-    // 不绘制 x=0 的纵轴（y 轴）；水平主光轴由 #main-axis 单独绘制。
-    if (cm === 0) continue;
+    // x=0 也作为普通网格绘制；不单独显示 y 轴，但不能留下空白列。
     const x = CX + cm * SCALE;
     const major = cm % 5 === 0;
     g.appendChild(node('line', {

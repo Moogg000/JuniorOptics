@@ -25,8 +25,8 @@ export function buildToolbox(container: HTMLElement, onAdd: (kind: ElementKind) 
     list.hidden = !expanded;
     for (const kind of group.tools) {
       const li = document.createElement('li');
-      const icon = kind.includes('lens') ? '◐' : kind.includes('mirror') ? '│' : kind === 'prism' ? '△' : kind.includes('source') ? '✦' : kind === 'screen' ? '▯' : '▭';
-      li.innerHTML = `<span aria-hidden="true">${icon}</span>&nbsp;${elementLabel(kind)}`;
+      // 名称直接作为器材入口：避免在教学界面中引入 emoji 或装饰字符。
+      li.textContent = elementLabel(kind);
       li.dataset.tool = kind;
       li.addEventListener('click', () => onAdd(kind));
       list.appendChild(li);

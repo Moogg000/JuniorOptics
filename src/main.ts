@@ -149,11 +149,10 @@ function zoomBy(factor: number): void {
   applyView();
 }
 
-function snapToAxis(p: Vec2): { pos: Vec2; snapped: 'axis' | 'origin' | null } {
+function snapToAxis(p: Vec2): { pos: Vec2; snapped: 'axis' | null } {
   let { x, y } = p;
-  let snapped: 'axis' | 'origin' | null = null;
+  let snapped: 'axis' | null = null;
   if (Math.abs(y) <= SNAP) { y = 0; snapped = 'axis'; }
-  if (Math.abs(x) <= SNAP && Math.abs(y) <= SNAP) { x = 0; snapped = 'origin'; }
   return { pos: { x, y }, snapped };
 }
 
@@ -574,7 +573,7 @@ svg.addEventListener('pointerdown', (e) => {
     const { pos, snapped } = snapToAxis(cm);
     addElement(placing, pos, 0);
     setPlacing(null);
-    snapHintEl.textContent = snapped === 'origin' ? '已吸附到原点' : snapped === 'axis' ? '已吸附到主光轴' : '';
+    snapHintEl.textContent = snapped === 'axis' ? '已吸附到主光轴' : '';
     window.setTimeout(() => { if (!placing) snapHintEl.textContent = ''; }, 1200);
     return;
   }
@@ -676,7 +675,7 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
   el.position = pos;
   updateNodeTransform(el);
   axisLine.classList.toggle('active', snapped !== null);
-  snapHintEl.textContent = guideSnap.hint ?? (snapped === 'origin' ? '已吸附到原点' : snapped === 'axis' ? '已吸附到主光轴' : '');
+  snapHintEl.textContent = guideSnap.hint ?? (snapped === 'axis' ? '已吸附到主光轴' : '');
   refreshOptics();
 });
 

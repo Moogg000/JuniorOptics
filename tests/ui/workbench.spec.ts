@@ -8,6 +8,7 @@ test.beforeEach(async ({ page }) => {
 
 test('工具库折叠、标签页和快捷键帮助可用', async ({ page }) => {
   const firstGroup = page.locator('.tool-group').first();
+  await expect(firstGroup.locator('li').first()).toHaveText('凸透镜');
   await firstGroup.locator('.tool-group-toggle').click();
   await expect(firstGroup.locator('ul')).toBeHidden();
   await page.getByRole('tab', { name: '成像' }).click();

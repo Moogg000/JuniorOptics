@@ -35,8 +35,8 @@ let selectedId: string | null = null;
 let draggingId: string | null = null;
 const dragOffset = { x: 0, y: 0 };
 
-/** 放置模式：选中的工具 + 已确定的位置（未确定时为 null） */
-let placing: { kind: ElementKind; pos: Vec2 | null } | null = null;
+/** 放置模式：当前待放置的工具（null 表示未在放置） */
+let placing: ElementKind | null = null;
 
 /* ---------- 坐标 ---------- */
 function eventToCm(e: PointerEvent): Vec2 {
@@ -165,61 +165,39 @@ function removeElement(id: string): void {
 /* ---------- 放置模式 ---------- */
 function updateToolboxHighlight(): void {
   document.querySelectorAll('#tool-list li').forEach((li) => {
-    li.classList.toggle('active', placing?.kind === (li as HTMLElement).dataset.tool);
+    li.classList.toggle('active', placing === (li as HTMLElement).dataset.tool);
   });
 }
 
 function setPlacing(kind: ElementKind | null): void {
-  placing = kind ? { kind, pos: null } : null;
+  placing = kind;
   clearGroup(ghostGroup);
   updateToolboxHighlight();
-  snapHintEl.textContent = kind ? '放置模式：点击画布确定位置（Esc 取消）' : '';
+  snapHintEl.textContent = kind ? '放置模式：点击画布放置（Esc 取消）' : '';
 }
 
 function drawGhost(cm: Vec2 | null): void {
   clearGroup(ghostGroup);
-  if (!placing) return;
-  const pos = placing.pos ?? cm;
-  if (!pos) return;
-  let rot = 0;
-  if (placing.pos && cm && (Math.abs(cm.x - placing.pos.x) > 1e-6 || Math.abs(cm.y - placing.pos.y) > 1e-6)) {
-    rot = Math.atan2(cm.y - placing.pos.y, cm.x - placing.pos.x);
-  }
+  if (!placing || !cm) return;
+  const { pos } = snapToAxis(cm);
   const ghost = createElementNode({
-    id: 'ghost', kind: placing.kind, position: pos, rotation: rot, params: defaultParams(placing.kind),
+    id: 'ghost', kind: placing, position: pos, rotation: 0, params: defaultParams(placing),
   }, SCALE);
   ghost.setAttribute('class', `${ghost.getAttribute('class')} ghost`);
   const p = toPx(pos);
-  const deg = (-rot * 180) / Math.PI;
-  ghost.setAttribute('transform', `translate(${p.x.toFixed(2)} ${p.y.toFixed(2)}) rotate(${deg.toFixed(2)})`);
+  ghost.setAttribute('transform', `translate(${p.x.toFixed(2)} ${p.y.toFixed(2)})`);
   ghostGroup.appendChild(ghost);
-
-  if (placing.pos && cm) {
-    const a = toPx(placing.pos);
-    const b = toPx(cm);
-    const line = document.createElementNS(SVG_NS, 'line');
-    line.setAttribute('x1', a.x.toFixed(2));
-    line.setAttribute('y1', a.y.toFixed(2));
-    line.setAttribute('x2', b.x.toFixed(2));
-    line.setAttribute('y2', b.y.toFixed(2));
-    line.setAttribute('class', 'ghost-line');
-    ghostGroup.appendChild(line);
-  }
 }
 
 svg.addEventListener('pointerdown', (e) => {
   if (!placing) return;
   e.stopPropagation();
   const cm = eventToCm(e);
-  if (!placing.pos) {
-    placing.pos = cm;
-    drawGhost(cm);
-    snapHintEl.textContent = '点击画布确定方向（Esc 取消）';
-  } else {
-    const rot = Math.atan2(cm.y - placing.pos.y, cm.x - placing.pos.x);
-    addElement(placing.kind, { ...placing.pos }, (rot * 180) / Math.PI);
-    setPlacing(null);
-  }
+  const { pos, snapped } = snapToAxis(cm);
+  addElement(placing, pos, 0);
+  setPlacing(null);
+  snapHintEl.textContent = snapped === 'origin' ? '已吸附到原点' : snapped === 'axis' ? '已吸附到主光轴' : '';
+  window.setTimeout(() => { if (!placing) snapHintEl.textContent = ''; }, 1200);
 });
 
 /* ---------- 交互：拖拽 + 吸附 ---------- */
@@ -270,7 +248,7 @@ window.addEventListener('keydown', (e) => {
 
 /* ---------- 初始化 ---------- */
 buildToolbox(document.getElementById('tool-list') as HTMLUListElement, (kind) => {
-  setPlacing(placing?.kind === kind ? null : kind);
+  setPlacing(placing === kind ? null : kind);
 });
 
 drawGrid(document.getElementById('grid') as SVGGElement);

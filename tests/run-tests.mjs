@@ -23,9 +23,10 @@ const { HistoryStack } = await import(pathToFileURL(historyFile).href + '?t=' + 
 const {
   traceScene, computeImages, emitRays, imageDistance, lensImageDescription,
   refractiveIndex, reflect, refract,
-  decodeScene, encodeScene, sanitizeSceneData,
+  decodeScene, encodeScene, decodeScenePayload, sanitizeSceneData,
   viewBox, zoomAt, panView, clampScale, MIN_SCALE, MAX_SCALE,
   F_SOURCE_POINTS, F_SOURCE_EDGES, computeFImage, defaultParams,
+  intersect, propagate, pointInPolygon, escapeCsvCell,
 } = engine;
 
 let pass = 0, fail = 0;
@@ -201,7 +202,94 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
   ok(defs.height === 4 && defs.wavelength === 0, 'f-source default params');
 }
 
-// 14. UI 历史栈：撤销/重做/新操作清除重做项
+// 14. 介质内部全反射与球面镜
+{
+  const gb = { id: 'g', kind: 'glass-block', position: { x: 0, y: 0 }, rotation: 0, params: { n: 1.5, t: 5, w: 12 } };
+  const ray = { origin: { x: 0, y: 0 }, dir: { x: 0.6, y: 0.8 }, wavelength: 550, intensity: 1, depth: 0 };
+  const hit = intersect(gb, ray);
+  ok(hit !== null, 'TIR test finds glass interface');
+  if (hit) {
+    const out = propagate(gb, ray, hit);
+    ok(out.rays.length === 1, 'TIR generates reflected continuation ray');
+    ok(out.rays[0].intensity < 1 && out.rays[0].depth === 1, 'TIR reflected ray preserves trace semantics');
+    const ro = out.rays[0].origin;
+    ok(Math.abs(ro.x) <= 2.5 && Math.abs(ro.y) <= 6, 'TIR reflected origin is inside glass block');
+    ok(Math.abs(ro.x - hit.point.x) > 1e-7 || Math.abs(ro.y - hit.point.y) > 1e-7, 'TIR reflected origin is offset from boundary');
+  }
+  const insideSource = { id: 'inside', kind: 'point-source', position: { x: 0, y: 0 }, rotation: Math.atan2(0.8, 0.6), params: { wavelength: 550 } };
+  const tracedGlass = traceScene([insideSource, gb]);
+  ok(tracedGlass.segments.length >= 2, 'glass TIR continues tracing inside the medium');
+
+  const prism = { id: 'pr', kind: 'prism', position: { x: 0, y: 0 }, rotation: 0, params: { A: 60, H: 6 } };
+  const prismRay = { origin: { x: 0, y: 0 }, dir: { x: 0.8, y: -0.6 }, wavelength: 550, intensity: 1, depth: 0 };
+  const prismHit = intersect(prism, prismRay);
+  ok(prismHit !== null, 'prism TIR test finds internal interface');
+  if (prismHit) {
+    const prismOut = propagate(prism, prismRay, prismHit);
+    ok(prismOut.rays.length === 1, 'prism generates TIR continuation ray');
+    const ro = prismOut.rays[0].origin;
+    ok(Math.abs(ro.x) < 6 && ro.y > -3.2 && ro.y < 3.2, 'prism TIR reflected origin remains near interior');
+    ok(Math.abs(ro.x - prismHit.point.x) > 1e-7 || Math.abs(ro.y - prismHit.point.y) > 1e-7, 'prism TIR origin is offset from boundary');
+  }
+  const prismSource = { id: 'inside-prism', kind: 'point-source', position: { x: 0, y: 0 }, rotation: Math.atan2(-0.6, 0.8), params: { wavelength: 550 } };
+  ok(traceScene([prismSource, prism]).segments.length >= 2, 'prism TIR continues tracing');
+
+  const point = { id: 'p', kind: 'point-source', position: { x: -20, y: 3 }, rotation: 0, params: { wavelength: 550 } };
+  const concave = { id: 'cm', kind: 'concave-mirror', position: { x: 0, y: 0 }, rotation: 0, params: { R: 20, D: 8 } };
+  const convex = { id: 'xm', kind: 'convex-mirror', position: { x: 0, y: 0 }, rotation: 0, params: { R: -20, D: 8 } };
+  ok(computeImages([point, concave]).some((m) => m.elementId === 'cm'), 'concave mirror can compute image');
+  ok(computeImages([point, convex]).some((m) => m.type === 'virtual'), 'convex mirror remains optional virtual');
+  ok(traceScene([point, concave]).segments.length > 0, 'concave mirror traces rays');
+  ok(traceScene([point, convex]).segments.length > 0, 'convex mirror traces rays');
+}
+
+// 15. 场景范围与快照数据一致性
+{
+  const bounded = sanitizeSceneData([
+    { id: 'convex', kind: 'convex-lens', pos: [500, -500], rot: 10, params: { f: -100, D: 100, n: 9 } },
+    { kind: 'concave-lens', pos: [0, 0], rot: -10, params: { f: 100, D: 1 } },
+  ]);
+  ok(bounded.length === 2, 'valid kinds remain after range sanitize');
+  ok(bounded[0].pos[0] === 200 && bounded[0].pos[1] === -200, 'coordinates are clamped');
+  ok(bounded[0].rot >= -Math.PI && bounded[0].rot <= Math.PI, 'rotation is normalized');
+  ok(bounded[0].params.f > 0 && bounded[0].params.D === 12, 'convex sign and parameter bounds are enforced');
+  ok(bounded[1].params.f < 0 && bounded[1].params.D === 2, 'concave sign and parameter bounds are enforced');
+
+  const payload = '#config=' + encodeScene([
+    { id: 'kept-id', kind: 'convex-lens', position: { x: 1, y: 2 }, rotation: 0.25, params: { f: 10, D: 6, n: 1.5 } },
+  ]);
+  const decoded = decodeScenePayload(payload);
+  ok(decoded?.elements[0]?.id === 'kept-id', 'element ids survive scene encode/decode');
+
+  const duplicatePayload = '#config=' + encodeScene([
+    { id: 'duplicate', kind: 'convex-lens', position: { x: 1, y: 2 }, rotation: 0, params: { f: 10, D: 6, n: 1.5 } },
+    { id: 'duplicate', kind: 'screen', position: { x: 10, y: 0 }, rotation: 0, params: { W: 10 } },
+  ]);
+  const duplicateDecoded = decodeScenePayload(duplicatePayload);
+  const elementIds = (duplicateDecoded?.elements ?? []).map((el) => el.id);
+  ok(new Set(elementIds).size === 2 && elementIds.every((id) => !!id), 'duplicate element ids are regenerated uniquely');
+
+  const recordPayload = {
+    version: 2,
+    elements: [{ kind: 'convex-lens', pos: [0, 0], rot: 0, params: { f: 10, D: 6, n: 1.5 } }],
+    records: [
+      { id: 'same-record', u: 10, v: 10, description: '实像', receivable: true, observation: '=SUM(1,1)' },
+      { id: 'same-record', u: 5, v: -10, description: '虚像', receivable: false, observation: '@攻击' },
+    ],
+  };
+  const recordCode = '#config=' + Buffer.from(JSON.stringify(recordPayload)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const recordDecoded = decodeScenePayload(recordCode);
+  const recordIds = (recordDecoded?.records ?? []).map((r) => r.id);
+  ok(new Set(recordIds).size === 2, 'duplicate record ids are regenerated uniquely');
+
+  ok(escapeCsvCell('=SUM(A1)').startsWith(`"'`), 'CSV equals formula is neutralized');
+  ok(escapeCsvCell('  +SUM(A1)').startsWith(`"'`), 'CSV leading whitespace formula is neutralized');
+  ok(escapeCsvCell('\t=SUM(A1)').startsWith(`"'`), 'CSV tab formula is neutralized');
+  ok(escapeCsvCell('\n@攻击').startsWith(`"'`), 'CSV newline formula is neutralized');
+  ok(escapeCsvCell('-1').startsWith(`"'`) && escapeCsvCell('@bad').startsWith(`"'`) && escapeCsvCell('+1').startsWith(`"'`), 'CSV - and @ formulas are neutralized');
+}
+
+// 16. UI 历史栈：撤销/重做/新操作清除重做项
 {
   const h = new HistoryStack(2);
   h.push('a'); h.push('b'); h.push('c');

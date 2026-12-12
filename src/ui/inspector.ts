@@ -23,6 +23,10 @@ export function renderInspector(
   onParam: (key: string, value: number) => void,
   onRotation: (deg: number) => void,
   onDelete: () => void,
+  onParamStart?: (key: string) => void,
+  onParamEnd?: (key: string) => void,
+  onRotationStart?: () => void,
+  onRotationEnd?: () => void,
 ): void {
   const meta = paramMeta(el.kind);
   const sliders = Object.entries(el.params).map(([key, val]) => {
@@ -46,6 +50,11 @@ export function renderInspector(
 
   container.querySelectorAll('input[type=range]').forEach((input) => {
     const elInput = input as HTMLInputElement;
+    elInput.addEventListener('pointerdown', () => {
+      const key = elInput.dataset.key;
+      if (key === '__rotation') onRotationStart?.();
+      else if (key) onParamStart?.(key);
+    });
     elInput.addEventListener('input', () => {
       const key = elInput.dataset.key;
       if (!key) return;
@@ -54,6 +63,21 @@ export function renderInspector(
       if (em) em.textContent = key === '__rotation' ? `${val}°` : String(val);
       if (key === '__rotation') onRotation(val);
       else onParam(key, val);
+    });
+    elInput.addEventListener('change', () => {
+      const key = elInput.dataset.key;
+      if (key === '__rotation') onRotationEnd?.();
+      else if (key) onParamEnd?.(key);
+    });
+    elInput.addEventListener('keydown', () => {
+      const key = elInput.dataset.key;
+      if (key === '__rotation') onRotationStart?.();
+      else if (key) onParamStart?.(key);
+    });
+    elInput.addEventListener('blur', () => {
+      const key = elInput.dataset.key;
+      if (key === '__rotation') onRotationEnd?.();
+      else if (key) onParamEnd?.(key);
     });
   });
 

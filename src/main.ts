@@ -2,11 +2,12 @@
 import type { ElementKind, OpticalElement } from './engine/elements.js';
 import { defaultParams, elementLabel, localToWorld, worldToLocal } from './engine/elements.js';
 import type { Vec2 } from './engine/vector.js';
+import { add, normalize, scale, sub } from './engine/vector.js';
 import type { Segment } from './engine/ray.js';
 import { traceScene } from './engine/trace.js';
 import { computeImages, isLens, objectDistance, imageDistance, axialPoint, lensImageDescription } from './engine/image.js';
 import type { ImageMarker } from './engine/image.js';
-import { encodeScene, decodeScenePayload, nextId } from './engine/scene.js';
+import { encodeScene, decodeScenePayload, nextId, escapeCsvCell } from './engine/scene.js';
 import type { ExperimentRecord } from './engine/scene.js';
 import { PRESETS } from './engine/presets.js';
 import { viewBox, zoomAt, panView, BASE_W, BASE_H } from './engine/view.js';
@@ -54,6 +55,7 @@ const toggleLensBtn = must<HTMLButtonElement>('toggle-lens');
 const principalGroup = svgEl('g', { id: 'principal-ray-layer' }) as SVGGElement;
 raysGroup.after(principalGroup);
 const recordsEl = must<HTMLDivElement>('records');
+const printReportEl = must<HTMLElement>('print-report-content');
 const taskCardEl = must<HTMLElement>('task-card');
 const inspectorTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.inspector-tab'));
 const inspectorPanes = new Map(
@@ -84,6 +86,18 @@ let draggingId: string | null = null;
 let rotatingId: string | null = null;
 const dragOffset = { x: 0, y: 0 };
 let placing: ElementKind | null = null;
+let gestureBefore: Snapshot | null = null;
+let gestureChanged = false;
+let parameterHistoryKey: string | null = null;
+let rotationHistoryActive = false;
+let recordCounter = 0;
+
+function nextRecordId(): string {
+  recordCounter += 1;
+  let id = `r-${Date.now().toString(36)}-${recordCounter}`;
+  while (records.some((record) => record.id === id)) id = `r-${Date.now().toString(36)}-${++recordCounter}`;
+  return id;
+}
 
 /* ---------- SVG 小工具 ---------- */
 function svgEl(tag: string, attrs: Record<string, string>): SVGElement {
@@ -384,17 +398,93 @@ function renderOptics(): void {
 function drawPrincipalRays(): void {
   clearGroup(principalGroup);
   const enabled = (document.getElementById('principal-rays') as HTMLInputElement | null)?.checked;
-  const lens = elements.find((e) => e.kind === 'convex-lens' || e.kind === 'plano-convex');
+  const lens = elements.find((e) => isLens(e.kind));
   const source = elements.find((e) => e.kind === 'f-source' || e.kind === 'point-source' || e.kind === 'fan-source');
   if (!enabled || !lens || !source) return;
-  const u = objectDistance(lens, source.position), f = Math.abs(lens.params.f ?? 10), v = imageDistance(f, u);
-  if (u <= 0 || v === null) return;
-  const origin = source.position; const center = lens.position; const image = axialPoint(lens, v);
-  const add = (a: Vec2, b: Vec2) => principalGroup.appendChild(svgEl('line', { x1: String(toPx(a).x), y1: String(toPx(a).y), x2: String(toPx(b).x), y2: String(toPx(b).y), class: 'principal-ray' }));
-  // 平行光线，经像方焦点；过光心；过物方焦点后平行。
-  const hitTop = { x: center.x, y: origin.y + 2 }; add({ x: origin.x, y: hitTop.y }, hitTop); add(hitTop, image);
-  add(origin, center); add(center, image);
-  const focusLeft = axialPoint(lens, -f); add(origin, focusLeft); add(focusLeft, { x: center.x, y: origin.y - 2 }); add({ x: center.x, y: origin.y - 2 }, image);
+  const fSigned = lens.params.f ?? 10;
+  const f = Math.abs(fSigned);
+  if (f < 1e-6) return;
+  const originLocal = worldToLocal(lens, source.position);
+  const u = -originLocal.x;
+  if (u <= 1e-6) return;
+  const v = imageDistance(fSigned, u);
+  const center = lens.position;
+  const imageLocal = v !== null && Number.isFinite(v)
+    ? { x: v, y: originLocal.y * (-v / u) }
+    : null;
+  const image = imageLocal ? localToWorld(lens, imageLocal) : null;
+  const origin = source.position;
+  const lineWorld = (a: Vec2, b: Vec2) => principalGroup.appendChild(svgEl('line', {
+    x1: toPx(a).x.toFixed(2),
+    y1: toPx(a).y.toFixed(2),
+    x2: toPx(b).x.toFixed(2),
+    y2: toPx(b).y.toFixed(2),
+    class: 'principal-ray',
+  }));
+  const extensionWorld = (a: Vec2, b: Vec2) => principalGroup.appendChild(svgEl('line', {
+    x1: toPx(a).x.toFixed(2),
+    y1: toPx(a).y.toFixed(2),
+    x2: toPx(b).x.toFixed(2),
+    y2: toPx(b).y.toFixed(2),
+    class: 'principal-ray principal-extension',
+  }));
+  const atAxisFar = (direction: 1 | -1, y: number): Vec2 =>
+    localToWorld(lens, { x: direction * 60, y });
+
+  const virtualImage = v !== null && v < -1e-9;
+  const infinityCase = v === null;
+
+  if (infinityCase) {
+    const hitHeights = [originLocal.y, originLocal.y * 0.5, originLocal.y * -0.5];
+    for (const height of hitHeights) {
+      const hit = localToWorld(lens, { x: 0, y: height });
+      lineWorld(origin, hit);
+      lineWorld(hit, atAxisFar(1, height));
+    }
+    return;
+  }
+
+  if (virtualImage && image) {
+    const rayHits = [
+      localToWorld(lens, { x: 0, y: originLocal.y }),
+      center,
+      localToWorld(lens, { x: 0, y: originLocal.y * 0.5 }),
+    ];
+    for (const hit of rayHits) {
+      const hitLocal = worldToLocal(lens, hit);
+      lineWorld(origin, hit);
+      const away = normalize(sub(hitLocal, worldToLocal(lens, image)));
+      const farLocal = add(hitLocal, scale(away, 60));
+      const far = localToWorld(lens, farLocal);
+      lineWorld(hit, far);
+      extensionWorld(hit, image);
+    }
+    return;
+  }
+
+  // 实像：第一条平行主轴，第二条过光心，第三条过物方焦点后平行。
+  const hitParallel = localToWorld(lens, { x: 0, y: originLocal.y });
+  lineWorld(origin, hitParallel);
+  if (image) lineWorld(hitParallel, image);
+
+  lineWorld(origin, center);
+  if (image) lineWorld(center, image);
+
+  if (fSigned > 0) {
+    const focusLocal = { x: -f, y: 0 };
+    const localDir = normalize(sub(focusLocal, originLocal));
+    if (Math.abs(localDir.x) > 1e-6) {
+      const t = -originLocal.x / localDir.x;
+      const hitLocal = add(originLocal, scale(localDir, t));
+      const hit = localToWorld(lens, hitLocal);
+      lineWorld(origin, hit);
+      lineWorld(hit, atAxisFar(1, hitLocal.y));
+    }
+  } else {
+    const hit = localToWorld(lens, { x: 0, y: originLocal.y });
+    lineWorld(origin, hit);
+    lineWorld(hit, atAxisFar(1, originLocal.y));
+  }
 }
 
 function drawFImageOnScreen(): void {
@@ -414,15 +504,66 @@ function saveHistory(): void {
   const now = { scene: encodeScene(elements, records), selectedId, preset: activePreset };
   historyStack.push(now);
 }
+function beginGesture(): void {
+  if (!gestureBefore) gestureBefore = currentSnapshot();
+  gestureChanged = false;
+}
+function markGestureChanged(): void {
+  if (gestureBefore) gestureChanged = true;
+}
+function finishGesture(): void {
+  if (gestureBefore && gestureChanged) historyStack.push(gestureBefore);
+  gestureBefore = null;
+  gestureChanged = false;
+}
+function beginParameterHistory(key: string): void {
+  if (parameterHistoryKey === key) return;
+  if (parameterHistoryKey !== null) endParameterHistory();
+  parameterHistoryKey = key;
+  saveHistory();
+}
+function endParameterHistory(): void {
+  parameterHistoryKey = null;
+}
+function beginRotationHistory(): void {
+  if (rotationHistoryActive) return;
+  rotationHistoryActive = true;
+  saveHistory();
+}
+function endRotationHistory(): void {
+  rotationHistoryActive = false;
+}
 function replaceWithPayload(code: string, preset = activePreset, selection: string | null = null): void {
   const data = decodeScenePayload(`#config=${code}`); if (!data) return;
   restoring = true; elements.length = 0; nodes.forEach((n) => n.remove()); nodes.clear();
-  for (const d of data.elements) elements.push({ id: nextId(), kind: d.kind, position: { x: d.pos[0], y: d.pos[1] }, rotation: d.rot, params: { ...defaultParams(d.kind), ...d.params } });
-  records = data.records ?? []; activePreset = preset; selectedId = selection; restoring = false; syncAll();
+  for (const d of data.elements) elements.push({
+    id: d.id ?? nextId(),
+    kind: d.kind,
+    position: { x: d.pos[0], y: d.pos[1] },
+    rotation: d.rot,
+    params: { ...defaultParams(d.kind), ...d.params },
+  });
+  records = data.records ?? [];
+  activePreset = preset;
+  selectedId = selection && elements.some((el) => el.id === selection) ? selection : null;
+  restoring = false;
+  syncAll();
 }
 function currentSnapshot(): Snapshot { return { scene: encodeScene(elements, records), selectedId, preset: activePreset }; }
-function undo(): void { const prev = historyStack.undo(currentSnapshot()); if (prev) replaceWithPayload(prev.scene, prev.preset, prev.selectedId); }
-function redo(): void { const next = historyStack.redo(currentSnapshot()); if (next) replaceWithPayload(next.scene, next.preset, next.selectedId); }
+function undo(): void {
+  finishGesture();
+  endParameterHistory();
+  endRotationHistory();
+  const prev = historyStack.undo(currentSnapshot());
+  if (prev) replaceWithPayload(prev.scene, prev.preset, prev.selectedId);
+}
+function redo(): void {
+  finishGesture();
+  endParameterHistory();
+  endRotationHistory();
+  const next = historyStack.redo(currentSnapshot());
+  if (next) replaceWithPayload(next.scene, next.preset, next.selectedId);
+}
 function renderTaskCard(): void {
   const preset = PRESETS.find((p) => p.id === activePreset) ?? PRESETS[4];
   const lens = elements.find((e) => isLens(e.kind)); const src = elements.find((e) => e.kind === 'f-source'); const screen = elements.find((e) => e.kind === 'screen');
@@ -432,17 +573,143 @@ function renderTaskCard(): void {
   taskCardEl.querySelector('#task-restart')?.addEventListener('click', () => loadPreset(preset.id));
 }
 function renderRecords(): void {
-  const rows = records.map((r) => `<div class="record"><button data-del="${r.id}">删除</button><b>u=${r.u.toFixed(1)} cm，v=${r.v === null ? '—' : r.v.toFixed(1) + ' cm'}</b><br>${r.description}；${r.receivable ? '可承接' : '不可承接'}<input data-note="${r.id}" value="${r.observation.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" placeholder="补充观察结论"></div>`).join('');
-  recordsEl.innerHTML = `<div class="records-actions"><button id="add-record">记录当前</button><button id="export-csv">导出 CSV</button><button id="print-report">打印报告</button></div>${rows || '<p class="hint">尚无记录。选择凸透镜场景后可记录物距、像距和性质。</p>'}`;
-  recordsEl.querySelector('#add-record')?.addEventListener('click', addRecord);
-  recordsEl.querySelector('#export-csv')?.addEventListener('click', exportCsv);
-  recordsEl.querySelector('#print-report')?.addEventListener('click', () => window.print());
-  recordsEl.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((b) => b.addEventListener('click', () => { saveHistory(); records = records.filter((r) => r.id !== b.dataset.del); refreshOptics(); }));
-  recordsEl.querySelectorAll<HTMLInputElement>('[data-note]').forEach((input) => input.addEventListener('change', () => { const r = records.find((x) => x.id === input.dataset.note); if (r) { saveHistory(); r.observation = input.value; refreshOptics(); } }));
+  recordsEl.replaceChildren();
+  const actions = document.createElement('div');
+  actions.className = 'records-actions';
+  const addButton = document.createElement('button');
+  addButton.id = 'add-record';
+  addButton.type = 'button';
+  addButton.textContent = '记录当前';
+  const exportButton = document.createElement('button');
+  exportButton.id = 'export-csv';
+  exportButton.type = 'button';
+  exportButton.textContent = '导出 CSV';
+  const printButton = document.createElement('button');
+  printButton.id = 'print-report';
+  printButton.type = 'button';
+  printButton.textContent = '打印报告';
+  actions.append(addButton, exportButton, printButton);
+  recordsEl.appendChild(actions);
+
+  if (records.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = '尚无记录。选择凸透镜场景后可记录物距、像距和性质。';
+    recordsEl.appendChild(empty);
+  }
+  for (const record of records) {
+    const row = document.createElement('div');
+    row.className = 'record';
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.textContent = '删除';
+    del.dataset.del = record.id;
+    del.addEventListener('click', () => {
+      saveHistory();
+      records = records.filter((item) => item.id !== record.id);
+      refreshOptics();
+    });
+    const summary = document.createElement('b');
+    summary.textContent = `u=${record.u.toFixed(1)} cm，v=${record.v === null ? '—' : record.v.toFixed(1) + ' cm'}`;
+    const detail = document.createElement('div');
+    detail.textContent = `${record.description}；${record.receivable ? '可承接' : '不可承接'}`;
+    const input = document.createElement('input');
+    input.dataset.note = record.id;
+    input.value = record.observation;
+    input.placeholder = '补充观察结论';
+    input.addEventListener('change', () => {
+      const target = records.find((item) => item.id === record.id);
+      if (!target) return;
+      saveHistory();
+      target.observation = input.value;
+      refreshOptics();
+    });
+    row.append(del, summary, detail, input);
+    recordsEl.appendChild(row);
+  }
+
+  printReportEl.replaceChildren();
+  const heading = document.createElement('h1');
+  heading.textContent = '几何光学实验报告';
+  const preset = PRESETS.find((p) => p.id === activePreset);
+  const presetTitle = document.createElement('h2');
+  presetTitle.textContent = preset?.title ?? '自由实验';
+  const conclusion = document.createElement('div');
+  conclusion.className = 'print-conclusion';
+  conclusion.textContent = records.length > 0
+    ? `结论：共记录 ${records.length} 次实验观测。`
+    : '结论：尚未记录实验观测。';
+  printReportEl.append(heading, presetTitle);
+  if (records.length === 0) {
+    const empty = document.createElement('p');
+    empty.textContent = '暂无实验记录';
+    printReportEl.appendChild(empty);
+  } else {
+    const list = document.createElement('ol');
+    for (const record of records) {
+      const item = document.createElement('li');
+      item.textContent = `物距 u=${record.u.toFixed(1)} cm；像距 v=${record.v === null ? '无穷远' : record.v.toFixed(1) + ' cm'}；性质：${record.description}；承接：${record.receivable ? '可承接' : '不可承接'}；观察：${record.observation || '无补充'}`;
+      list.appendChild(item);
+    }
+    printReportEl.appendChild(list);
+  }
+  printReportEl.appendChild(conclusion);
+
+  addButton.addEventListener('click', addRecord);
+  exportButton.addEventListener('click', exportCsv);
+  printButton.addEventListener('click', () => window.print());
 }
-function addRecord(): void { const lens = elements.find((e) => isLens(e.kind)); const src = elements.find((e) => e.kind === 'f-source' || e.kind === 'point-source' || e.kind === 'fan-source'); if (!lens || !src) return; saveHistory(); const u = objectDistance(lens, src.position); const v = imageDistance(lens.params.f ?? 10, u); records.push({ id: `r-${Date.now()}`, u, v, description: lensImageDescription(lens.params.f ?? 10, u), receivable: !!v && v > 0, observation: '' }); renderRecords(); refreshOptics(); }
-function exportCsv(): void { const header = '物距u(cm),像距v(cm),像的性质,可在光屏承接,观察结论'; const csv = '\ufeff' + [header, ...records.map((r) => [r.u, r.v ?? '', r.description, r.receivable ? '是' : '否', r.observation].map((x) => `"${String(x).replace(/"/g, '""')}"`).join(','))].join('\r\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = '凸透镜实验记录.csv'; a.click(); URL.revokeObjectURL(a.href); }
-function loadPreset(id: string): void { const preset = PRESETS.find((p) => p.id === id); if (!preset) return; saveHistory(); elements.length = 0; nodes.forEach((n) => n.remove()); nodes.clear(); records = []; activePreset = id; for (const p of preset.elements) addElement(p.kind, { x: p.x, y: p.y }, 0, { ...defaultParams(p.kind), ...p.params }); select(null); syncAll(); }
+function addRecord(): void {
+  const lens = elements.find((e) => isLens(e.kind));
+  const src = elements.find((e) => e.kind === 'f-source' || e.kind === 'point-source' || e.kind === 'fan-source');
+  if (!lens || !src) return;
+  saveHistory();
+  const u = objectDistance(lens, src.position);
+  const v = imageDistance(lens.params.f ?? 10, u);
+  records.push({
+    id: nextRecordId(),
+    u,
+    v,
+    description: lensImageDescription(lens.params.f ?? 10, u),
+    receivable: !!v && v > 0,
+    observation: '',
+  });
+  renderRecords();
+  refreshOptics();
+}
+function exportCsv(): void {
+  const header = '物距u(cm),像距v(cm),像的性质,可在光屏承接,观察结论';
+  const csv = '\ufeff' + [
+    header,
+    ...records.map((r) => [
+      r.u,
+      r.v ?? '',
+      r.description,
+      r.receivable ? '是' : '否',
+      r.observation,
+    ].map(escapeCsvCell).join(',')),
+  ].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = '凸透镜实验记录.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+function loadPreset(id: string): void {
+  const preset = PRESETS.find((p) => p.id === id);
+  if (!preset) return;
+  saveHistory();
+  elements.length = 0;
+  nodes.forEach((n) => n.remove());
+  nodes.clear();
+  records = [];
+  activePreset = id;
+  for (const p of preset.elements) {
+    addElement(p.kind, { x: p.x, y: p.y }, 0, { ...defaultParams(p.kind), ...p.params }, false);
+  }
+  select(null);
+  syncAll();
+}
 
 function refreshInspector(): void {
   const sel = findEl(selectedId);
@@ -453,9 +720,23 @@ function refreshInspector(): void {
   renderInspector(
     paramsEl,
     sel,
-    (key, val) => { sel.params[key] = val; rebuildNode(sel); refreshOptics(); },
-    (deg) => { sel.rotation = (deg * Math.PI) / 180; updateNodeTransform(sel); refreshOptics(); },
+    (key, val) => {
+      if (parameterHistoryKey !== key) beginParameterHistory(key);
+      sel.params[key] = val;
+      rebuildNode(sel);
+      refreshOptics();
+    },
+    (deg) => {
+      if (!rotationHistoryActive) beginRotationHistory();
+      sel.rotation = (deg * Math.PI) / 180;
+      updateNodeTransform(sel);
+      refreshOptics();
+    },
     () => removeElement(sel.id),
+    (key) => beginParameterHistory(key),
+    () => endParameterHistory(),
+    () => beginRotationHistory(),
+    () => endRotationHistory(),
   );
 }
 
@@ -488,8 +769,8 @@ function select(id: string | null): void {
   refreshOptics();
 }
 
-function addElement(kind: ElementKind, pos?: Vec2, rotDeg?: number, params?: Record<string, number>): OpticalElement {
-  saveHistory();
+function addElement(kind: ElementKind, pos?: Vec2, rotDeg?: number, params?: Record<string, number>, recordHistory = true): OpticalElement {
+  if (recordHistory) saveHistory();
   const el: OpticalElement = {
     id: nextId(), kind,
     position: pos ?? { x: 0, y: 0 },
@@ -519,14 +800,16 @@ function toggleLensType(): void {
   if (!lens) return;
   saveHistory();
   const absF = Math.abs(lens.params.f ?? 10);
-  if ((lens.params.f ?? 10) > 0) {
-    lens.kind = 'concave-lens';
-    lens.params.f = -absF;
+  if (lens.kind === 'convex-lens' || lens.kind === 'plano-convex') {
+    lens.kind = lens.kind === 'convex-lens' ? 'concave-lens' : 'plano-concave';
   } else {
-    lens.kind = 'convex-lens';
-    lens.params.f = absF;
+    lens.kind = lens.kind === 'concave-lens' ? 'convex-lens' : 'plano-convex';
   }
+  lens.params.f = lens.kind === 'concave-lens' || lens.kind === 'plano-concave'
+    ? -absF
+    : absF;
   rebuildNode(lens);
+  select(lens.id);
   refreshOptics();
 }
 
@@ -609,6 +892,7 @@ overlayGroup.addEventListener('pointerdown', (e) => {
   const id = target?.getAttribute('data-id');
   const el = findEl(id);
   if (!el) return;
+  beginGesture();
   rotatingId = el.id;
   e.stopPropagation();
   try { target?.setPointerCapture(e.pointerId); } catch { /* ignore */ }
@@ -621,6 +905,7 @@ elementsGroup.addEventListener('pointerdown', (e) => {
   const id = target?.getAttribute('data-id');
   const el = findEl(id);
   if (!el) { select(null); return; }
+  beginGesture();
   draggingId = el.id;
   const cm = eventToCm(e);
   dragOffset.x = el.position.x - cm.x;
@@ -661,6 +946,7 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
     let ang = Math.atan2(cm.y - el.position.y, cm.x - el.position.x) + Math.PI / 2;
     if (!e.shiftKey) { const step = Math.PI / 12; ang = Math.round(ang / step) * step; }
     el.rotation = ang;
+    markGestureChanged();
     updateNodeTransform(el);
     refreshOptics();
     return;
@@ -672,6 +958,7 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
   const fSnap = snapFImageDistance(el, raw);
   const guideSnap = fSnap.hint ? { pos: fSnap.pos, hint: fSnap.hint } : snapToOpticalGuide(el, fSnap.pos);
   const { pos, snapped } = snapToAxis(guideSnap.pos);
+  if (Math.abs(pos.x - el.position.x) > 1e-6 || Math.abs(pos.y - el.position.y) > 1e-6) markGestureChanged();
   el.position = pos;
   updateNodeTransform(el);
   axisLine.classList.toggle('active', snapped !== null);
@@ -689,6 +976,7 @@ function endPointer(e: PointerEvent): void {
   }
   draggingId = null;
   rotatingId = null;
+  finishGesture();
   axisLine.classList.remove('active');
   if (!placing) snapHintEl.textContent = '';
 }
@@ -733,6 +1021,7 @@ zoomLabel.addEventListener('click', () => {
   applyView();
 });
 toggleLensBtn.addEventListener('click', toggleLensType);
+document.getElementById('principal-rays')?.addEventListener('change', refreshOptics);
 must<HTMLButtonElement>('undo').addEventListener('click', undo);
 must<HTMLButtonElement>('redo').addEventListener('click', redo);
 must<HTMLButtonElement>('projection').addEventListener('click', () => document.body.classList.toggle('projection'));
@@ -756,6 +1045,7 @@ document.getElementById('clear-all')?.addEventListener('click', () => {
   elements.length = 0;
   nodes.forEach((n) => n.remove());
   nodes.clear();
+  records = [];
   selectedId = null;
   setPlacing(null);
   syncAll();
@@ -767,18 +1057,20 @@ function loadInitial(): void {
     records = data.records ?? [];
     for (const d of data.elements) {
       elements.push({
-        id: nextId(), kind: d.kind,
+        id: d.id ?? nextId(), kind: d.kind,
         position: { x: d.pos[0], y: d.pos[1] },
         rotation: d.rot, params: { ...defaultParams(d.kind), ...d.params },
       });
     }
+    historyStack.clear();
     syncAll();
     return;
   }
-  addElement('fan-source', { x: -20, y: 0 }, 0, { wavelength: 0, rays: 16, angle: 40 });
-  addElement('convex-lens', { x: 0, y: 0 }, 0, { f: 10, D: 6, n: 1.5 });
-  addElement('screen', { x: 20, y: 0 }, 0, { W: 10 });
+  addElement('fan-source', { x: -20, y: 0 }, 0, { wavelength: 0, rays: 16, angle: 40 }, false);
+  addElement('convex-lens', { x: 0, y: 0 }, 0, { f: 10, D: 6, n: 1.5 }, false);
+  addElement('screen', { x: 20, y: 0 }, 0, { W: 10 }, false);
   select(null);
+  historyStack.clear();
 }
 
 loadInitial();

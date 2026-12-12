@@ -25,4 +25,8 @@ export class HistoryStack<T> {
 
   get canUndo(): boolean { return this.undoItems.length > 0; }
   get canRedo(): boolean { return this.redoItems.length > 0; }
+  clear(): void {
+    this.undoItems.length = 0;
+    this.redoItems.length = 0;
+  }
 }

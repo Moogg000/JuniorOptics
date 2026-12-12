@@ -1,6 +1,6 @@
 /** 屏上成像预览：F 光源经透镜后的像（教学演示，非物理精确渲染） */
 import type { OpticalElement, ElementKind } from '../engine/elements.js';
-import { F_SOURCE_EDGES } from '../engine/elements.js';
+import { F_SOURCE_EDGES, worldToLocal } from '../engine/elements.js';
 import { computeFImage } from '../engine/image.js';
 import type { FImageResult } from '../engine/image.js';
 
@@ -35,7 +35,7 @@ export function renderScreenView(
     const hasLens = elements.some((e) => isLensKind(e.kind));
     const lens = elements.find((e) => isLensKind(e.kind));
     const fSource = elements.find((e) => e.kind === 'f-source');
-    const u = lens && fSource ? -((fSource.position.x - lens.position.x) * Math.cos(lens.rotation) + (fSource.position.y - lens.position.y) * Math.sin(lens.rotation)) : null;
+    const u = lens && fSource ? -worldToLocal(lens, fSource.position).x : null;
     const f = lens ? Math.abs(lens.params.f ?? 10) : 0;
     infoEl.innerHTML = u !== null && Math.abs(u - f) < 1e-6
       ? '<p class="hint">F 光源位于焦点：出射光平行，像在无穷远，光屏无法接到像。等大倒立实像应放在 u = v = 2f。</p>'

@@ -25,10 +25,14 @@ export function buildToolbox(container: HTMLElement, onAdd: (kind: ElementKind) 
     list.hidden = !expanded;
     for (const kind of group.tools) {
       const li = document.createElement('li');
+      const button = document.createElement('button');
       // 名称直接作为器材入口：避免在教学界面中引入 emoji 或装饰字符。
-      li.textContent = elementLabel(kind);
+      button.type = 'button';
+      button.textContent = elementLabel(kind);
+      button.dataset.tool = kind;
+      button.addEventListener('click', () => onAdd(kind));
       li.dataset.tool = kind;
-      li.addEventListener('click', () => onAdd(kind));
+      li.appendChild(button);
       list.appendChild(li);
     }
     heading.addEventListener('click', () => {

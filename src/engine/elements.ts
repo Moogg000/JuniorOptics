@@ -248,6 +248,13 @@ function nextRay(origin: Vec2, dir: Vec2, ray: Ray): Ray {
   return { origin, dir, wavelength: ray.wavelength, intensity: ray.intensity * 0.995, depth: ray.depth + 1 };
 }
 
+const MEDIUM_BOUNDARY_EPS = 1e-5;
+
+/** 将介质反射起点从几何边界偏移到指定一侧。 */
+export function mediumBoundaryOrigin(point: Vec2, outwardNormal: Vec2, inside: boolean): Vec2 {
+  return add(point, scale(outwardNormal, inside ? -MEDIUM_BOUNDARY_EPS : MEDIUM_BOUNDARY_EPS));
+}
+
 export function propagate(el: OpticalElement, ray: Ray, hit: Hit): PropagationResult {
   const localO = worldToLocal(el, ray.origin);
   const localD = dirToLocal(el, ray.dir);
@@ -303,7 +310,13 @@ export function propagate(el: OpticalElement, ray: Ray, hit: Hit): PropagationRe
       const dOut = refract(localD, exit.normal, n2, 1);
       const exitWorld = localToWorld(el, exit.point);
       segments.push(seg(ray.origin, exitWorld, ray));
-      if (dOut) rays.push(nextRay(exitWorld, dirToWorld(el, dOut), ray));
+      if (dOut) {
+        rays.push(nextRay(exitWorld, dirToWorld(el, dOut), ray));
+      } else {
+        const reflected = reflect(localD, exit.normal);
+        const reflectedOrigin = mediumBoundaryOrigin(exitWorld, dirToWorld(el, exit.normal), true);
+        rays.push(nextRay(reflectedOrigin, dirToWorld(el, reflected), ray));
+      }
       return { segments, rays };
     }
 
@@ -312,14 +325,25 @@ export function propagate(el: OpticalElement, ray: Ray, hit: Hit): PropagationRe
     const dIn = refract(localD, inc.normal, 1, n2);
     const incWorld = localToWorld(el, inc.point);
     segments.push(seg(ray.origin, incWorld, ray));
-    if (!dIn) return { segments, rays };
+    if (!dIn) {
+      const reflected = reflect(localD, inc.normal);
+      const reflectedOrigin = mediumBoundaryOrigin(incWorld, dirToWorld(el, inc.normal), false);
+      rays.push(nextRay(reflectedOrigin, dirToWorld(el, reflected), ray));
+      return { segments, rays };
+    }
 
     const exit = rayPolygon(add(inc.point, scale(dIn, 1e-6)), dIn, poly);
     if (!exit) return { segments, rays };
     const exitWorld = localToWorld(el, exit.point);
     segments.push(seg(incWorld, exitWorld, ray));
     const dOut = refract(dIn, exit.normal, n2, 1);
-    if (dOut) rays.push(nextRay(exitWorld, dirToWorld(el, dOut), ray));
+    if (dOut) {
+      rays.push(nextRay(exitWorld, dirToWorld(el, dOut), ray));
+    } else {
+      const reflected = reflect(dIn, exit.normal);
+      const reflectedOrigin = mediumBoundaryOrigin(exitWorld, dirToWorld(el, exit.normal), true);
+      rays.push(nextRay(reflectedOrigin, dirToWorld(el, reflected), ray));
+    }
     return { segments, rays };
   }
 

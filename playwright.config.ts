@@ -10,8 +10,8 @@ export default defineConfig({
     baseURL: 'http://127.0.0.1:4173/JuniorOptics/',
     viewport: { width: 1280, height: 800 },
     screenshot: 'only-on-failure',
-    // 固定 Edge Chromium，避免本机基准与 Windows CI Chromium 版本产生字体栅格差异。
-    channel: 'msedge',
+    // 本机可指定系统 Edge；CI 默认使用 Playwright 安装的 Chromium。
+    channel: process.env.PW_EXECUTABLE_PATH ? 'msedge' : undefined,
     launchOptions: process.env.PW_EXECUTABLE_PATH ? { executablePath: process.env.PW_EXECUTABLE_PATH } : undefined,
   },
   webServer: {

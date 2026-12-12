@@ -18,8 +18,8 @@ const FAR = 200; // cm，光线无命中时画到远处
 interface HitEntry { hit: Hit; el: OpticalElement }
 
 export function traceScene(elements: OpticalElement[]): TraceResult {
-  const sources = elements.filter((e) => e.kind === 'point-source' || e.kind === 'parallel-source');
-  const obstacles = elements.filter((e) => e.kind !== 'point-source' && e.kind !== 'parallel-source');
+  const sources = elements.filter((e) => e.kind === 'point-source' || e.kind === 'fan-source' || e.kind === 'parallel-source');
+  const obstacles = elements.filter((e) => e.kind !== 'point-source' && e.kind !== 'fan-source' && e.kind !== 'parallel-source');
   const segments: Segment[] = [];
   const screenHits = new Map<string, Vec2[]>();
 

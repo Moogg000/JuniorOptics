@@ -8,7 +8,8 @@ import { refractiveIndex, REPRESENTATIVE_WAVELENGTHS } from './dispersion.js';
 export type LensKind = 'convex-lens' | 'concave-lens' | 'plano-convex' | 'plano-concave';
 export type MirrorKind = 'plane-mirror' | 'concave-mirror' | 'convex-mirror';
 export type ElementKind =
-  | LensKind | MirrorKind | 'glass-block' | 'prism' | 'point-source' | 'parallel-source' | 'screen';
+  | LensKind | MirrorKind | 'glass-block' | 'prism'
+  | 'point-source' | 'fan-source' | 'parallel-source' | 'screen';
 
 export type ElementParams = Record<string, number>;
 
@@ -318,8 +319,18 @@ export function emitRays(el: OpticalElement): Ray[] {
   const wavelengths = white ? REPRESENTATIVE_WAVELENGTHS : [p.wavelength];
 
   if (el.kind === 'point-source') {
-    const n = white ? 8 : 24;
-    const spread = ((p.angle ?? 120) * Math.PI) / 180;
+    // 点光源：只有一条射线，方向由旋转角决定
+    const dir = { x: Math.cos(el.rotation), y: Math.sin(el.rotation) };
+    for (const w of wavelengths) {
+      rays.push({ origin: { ...el.position }, dir, wavelength: w, intensity: 1, depth: 0 });
+    }
+    return rays;
+  }
+
+  if (el.kind === 'fan-source') {
+    // 扇形光源：从一点发出的一组扇形光线
+    const n = Math.max(2, Math.round(p.rays ?? 16));
+    const spread = ((p.angle ?? 40) * Math.PI) / 180;
     for (let i = 0; i < n; i++) {
       const t = n === 1 ? 0.5 : i / (n - 1);
       const theta = el.rotation + (t - 0.5) * spread;
@@ -358,7 +369,7 @@ export interface ElementDef {
   params: Record<string, ParamMeta>;
 }
 
-export const ELEMENT_DEFS: Record<Exclude<ElementKind, 'point-source' | 'parallel-source'>, ElementDef> = {
+export const ELEMENT_DEFS: Record<Exclude<ElementKind, 'point-source' | 'fan-source' | 'parallel-source'>, ElementDef> = {
   'convex-lens': {
     label: '凸透镜', defaults: { f: 10, D: 6, n: 1.5 },
     params: { f: { label: '焦距 f (cm)', min: 2, max: 30, step: 0.5 }, D: { label: '口径 D (cm)', min: 2, max: 12, step: 0.5 } },
@@ -405,12 +416,19 @@ export const ELEMENT_DEFS: Record<Exclude<ElementKind, 'point-source' | 'paralle
   },
 };
 
-export const SOURCE_DEFS: Record<'point-source' | 'parallel-source', ElementDef> = {
+export const SOURCE_DEFS: Record<'point-source' | 'fan-source' | 'parallel-source', ElementDef> = {
   'point-source': {
-    label: '点光源', defaults: { wavelength: 0, rays: 24, angle: 120 },
+    label: '点光源', defaults: { wavelength: 0 },
     params: {
       wavelength: { label: '波长 (nm，0=白光)', min: 0, max: 700, step: 10 },
-      angle: { label: '张角 (°)', min: 10, max: 360, step: 5 },
+    },
+  },
+  'fan-source': {
+    label: '扇形光源', defaults: { wavelength: 0, rays: 16, angle: 40 },
+    params: {
+      wavelength: { label: '波长 (nm，0=白光)', min: 0, max: 700, step: 10 },
+      rays: { label: '光线数', min: 2, max: 40, step: 1 },
+      angle: { label: '张角 (°)', min: 5, max: 360, step: 5 },
     },
   },
   'parallel-source': {
@@ -424,13 +442,13 @@ export const SOURCE_DEFS: Record<'point-source' | 'parallel-source', ElementDef>
 };
 
 export function defaultParams(kind: ElementKind): ElementParams {
-  if (kind === 'point-source' || kind === 'parallel-source') {
+  if (kind === 'point-source' || kind === 'fan-source' || kind === 'parallel-source') {
     return { ...SOURCE_DEFS[kind].defaults };
   }
   return { ...ELEMENT_DEFS[kind].defaults };
 }
 
 export function elementLabel(kind: ElementKind): string {
-  if (kind === 'point-source' || kind === 'parallel-source') return SOURCE_DEFS[kind].label;
+  if (kind === 'point-source' || kind === 'fan-source' || kind === 'parallel-source') return SOURCE_DEFS[kind].label;
   return ELEMENT_DEFS[kind].label;
 }

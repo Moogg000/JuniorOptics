@@ -7,7 +7,7 @@ import {
 } from '../engine/image.js';
 
 function paramMeta(kind: ElementKind): Record<string, ParamMeta> {
-  if (kind === 'point-source' || kind === 'parallel-source') return SOURCE_DEFS[kind].params;
+  if (kind === 'point-source' || kind === 'fan-source' || kind === 'parallel-source') return SOURCE_DEFS[kind].params;
   return ELEMENT_DEFS[kind].params;
 }
 
@@ -129,8 +129,15 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
 
   if (el.kind === 'point-source') {
     const w = p.wavelength ?? 0;
-    return `<div>波长：${w > 0 ? `${fmt(w)} nm（单色光）` : '白光（分解为多色光）'}</div>
-      <div>张角：${fmt(p.angle ?? 120)}°</div>`;
+    return `<div>点光源：只有一条射线（方向由旋转决定）</div>
+      <div>波长：${w > 0 ? `${fmt(w)} nm（单色光）` : '白光'}</div>`;
+  }
+
+  if (el.kind === 'fan-source') {
+    const w = p.wavelength ?? 0;
+    return `<div>扇形光源：从一点发出的一组光线</div>
+      <div>波长：${w > 0 ? `${fmt(w)} nm（单色光）` : '白光（分解为多色光）'}</div>
+      <div>光线数：${fmt(p.rays ?? 16)}，张角：${fmt(p.angle ?? 40)}°</div>`;
   }
 
   if (el.kind === 'parallel-source') {

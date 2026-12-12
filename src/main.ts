@@ -232,7 +232,7 @@ function loadInitial(): void {
     return;
   }
   // 默认演示场景：点光源 → 凸透镜 → 光屏（u=2f，成倒立等大实像）
-  addElement('point-source', { x: -20, y: 0 }, 0, { wavelength: 0, rays: 24, angle: 30 });
+  addElement('fan-source', { x: -20, y: 0 }, 0, { wavelength: 0, rays: 16, angle: 40 });
   addElement('convex-lens', { x: 0, y: 0 }, 0, { f: 10, D: 6, n: 1.5 });
   addElement('screen', { x: 20, y: 0 }, 0, { W: 10 });
   select(null);

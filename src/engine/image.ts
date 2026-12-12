@@ -35,7 +35,7 @@ export function imageDistance(f: number, u: number): number | null {
 
 export function computeImages(elements: OpticalElement[]): ImageMarker[] {
   const markers: ImageMarker[] = [];
-  const pointSource = elements.find((e) => e.kind === 'point-source');
+  const pointSource = elements.find((e) => e.kind === 'point-source' || e.kind === 'fan-source');
 
   for (const el of elements) {
     if (isLens(el.kind)) {

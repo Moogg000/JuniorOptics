@@ -79,6 +79,7 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
           <div>1/${fmt(u)} + 1/v = 1/${fmt(f)}</div>
           <div>${vText}</div>
           ${v !== null && v < 0 ? `<div>（虚像：像在透镜同侧，距离 ${fmt(Math.abs(v))} cm）</div>` : ''}
+          ${v !== null ? `<div>放大率 |m| = |v/u| = ${fmt(Math.abs(v / u))}</div>` : ''}
           <div class="conclusion">成像性质：${desc}（${marker ? marker.label : v !== null && v > 0 ? '实像' : '虚像'}）</div>`;
       }
     }

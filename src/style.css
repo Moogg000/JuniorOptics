@@ -171,3 +171,9 @@ button.danger:hover { background: var(--accent); color: #fff; }
 .dist-label.v { fill: var(--accent); }
 
 .virtual-line { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; }
+
+.empty-hint { font-size: 14px; fill: var(--muted); text-anchor: middle; }
+@media (max-width: 900px) {
+  #tool-list { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+  #tool-list li { flex: 0 0 auto; white-space: nowrap; margin-bottom: 0; }
+}

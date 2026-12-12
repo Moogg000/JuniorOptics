@@ -112,6 +112,10 @@ function drawDistLine(a: Vec2, b: Vec2, label: string, cls: string): void {
 
 function drawOverlay(images: ImageMarker[]): void {
   clearGroup(overlayGroup);
+  if (elements.length === 0) {
+    overlayGroup.appendChild(text(400, 300, '点击左侧工具库添加元件', 'empty-hint'));
+    return;
+  }
   const sel = findEl(selectedId);
   if (!sel) return;
   const p = toPx(sel.position);
@@ -267,6 +271,13 @@ svg.addEventListener('pointerdown', (e) => {
   setPlacing(null);
   snapHintEl.textContent = snapped === 'origin' ? '已吸附到原点' : snapped === 'axis' ? '已吸附到主光轴' : '';
   window.setTimeout(() => { if (!placing) snapHintEl.textContent = ''; }, 1200);
+});
+
+elementsGroup.addEventListener('dblclick', (e) => {
+  const target = (e.target as Element).closest('.element') as SVGGElement | null;
+  const id = target?.getAttribute('data-id');
+  const el = findEl(id);
+  if (el) removeElement(el.id);
 });
 
 /* ---------- 旋转手柄拖拽 ---------- */

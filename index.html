@@ -10,8 +10,11 @@
     <div id="app">
       <aside id="toolbox" class="panel">
         <h2>光学工具库</h2>
-        <ul id="tool-list"></ul>
-        <p class="hint">点击元件添加到工作台；拖拽元件靠近主光轴会自动吸附。滚轮缩放，空格 / 中键拖动平移。</p>
+        <div id="tool-list"></div>
+        <details id="tool-help" class="tool-help">
+          <summary>使用提示</summary>
+          <p class="hint">点击元件添加到工作台；拖拽元件靠近主光轴会自动吸附。滚轮缩放，空格 / 中键拖动平移。</p>
+        </details>
       </aside>
 
       <main id="stage">
@@ -39,18 +42,31 @@
       </main>
 
       <aside id="inspector" class="panel">
-        <h2>参数设置</h2>
-        <div id="params"><p class="hint">选中元件后显示参数</p></div>
-        <button id="copy-link" class="danger">复制场景链接</button>
-        <button id="clear-all" class="danger">清空工作台</button>
-        <h2>屏上成像</h2>
-        <div id="screen-view-panel">
-          <svg id="screen-view-svg" viewBox="0 0 220 150" width="100%"></svg>
-          <div id="screen-view-info"></div>
-          <button id="toggle-lens" type="button">切换凸/凹透镜</button>
+        <div class="inspector-head">
+          <h2>实验面板</h2>
+          <div class="scene-actions" aria-label="场景操作">
+            <button id="copy-link" type="button" title="复制场景链接" aria-label="复制场景链接">↗</button>
+            <button id="clear-all" type="button" title="清空工作台" aria-label="清空工作台">⌫</button>
+          </div>
         </div>
-        <h2>计算过程</h2>
-        <div id="calc"><p class="hint">选中元件后显示计算过程</p></div>
+        <div class="inspector-tabs" role="tablist" aria-label="实验面板内容">
+          <button class="inspector-tab active" role="tab" aria-selected="true" aria-controls="tab-params" data-tab="params">参数</button>
+          <button class="inspector-tab" role="tab" aria-selected="false" aria-controls="tab-image" data-tab="image">成像</button>
+          <button class="inspector-tab" role="tab" aria-selected="false" aria-controls="tab-calc" data-tab="calc">推导</button>
+        </div>
+        <section id="tab-params" class="inspector-pane active" role="tabpanel">
+          <div id="params"><p class="hint">选中元件后显示参数</p></div>
+        </section>
+        <section id="tab-image" class="inspector-pane" role="tabpanel" hidden>
+          <div id="screen-view-panel">
+            <svg id="screen-view-svg" viewBox="0 0 220 150" width="100%"></svg>
+            <div id="screen-view-info"></div>
+            <button id="toggle-lens" type="button">切换凸/凹透镜</button>
+          </div>
+        </section>
+        <section id="tab-calc" class="inspector-pane" role="tabpanel" hidden>
+          <div id="calc"><p class="hint">选中元件后显示计算过程</p></div>
+        </section>
       </aside>
     </div>
     <script type="module" src="/src/main.ts"></script>

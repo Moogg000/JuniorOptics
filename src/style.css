@@ -45,19 +45,30 @@ h2 {
 h3 { font-size: 13px; margin: 8px 0; }
 
 #tool-list { margin: 0; padding: 0; }
-.tool-group { margin: 0 0 13px; }
-.tool-group h3 { color: var(--muted); font-size: 12px; letter-spacing: 0.06em; margin: 0 0 6px; }
-.tool-group ul { list-style: none; margin: 0; padding: 0; }
+.tool-group { margin: 0 0 7px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.tool-group-toggle { display: flex; align-items: center; width: 100%; gap: 7px; padding: 7px 8px; border: 0; background: #faf7f0; color: var(--ink); cursor: pointer; font-size: 12px; font-weight: 650; text-align: left; }
+.tool-group-toggle:hover { background: #f3ecdd; }
+.tool-group-count { color: var(--muted); font-size: 11px; font-weight: 500; }
+.tool-group-chevron { margin-left: auto; color: var(--muted); transition: transform 0.15s; }
+.tool-group-toggle[aria-expanded="true"] .tool-group-chevron { transform: rotate(180deg); }
+.tool-group ul { list-style: none; margin: 0; padding: 6px; }
 #tool-list li {
-  padding: 8px 10px;
-  margin-bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  width: calc(50% - 3px);
+  padding: 5px 7px;
+  margin: 0 3px 6px 0;
   border: 1px solid var(--line);
   border-radius: 8px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 12px;
   transition: background 0.15s, border-color 0.15s;
 }
 #tool-list li:hover { background: #fbf6ea; border-color: var(--accent-2); }
+.tool-help { margin-top: 9px; font-size: 12px; color: var(--muted); }
+.tool-help summary { cursor: pointer; }
+.tool-help .hint { margin: 5px 0 0; }
 
 .hint { font-size: 12px; color: var(--muted); line-height: 1.5; }
 
@@ -147,6 +158,17 @@ button.danger {
 }
 button.danger:hover { background: var(--accent); color: #fff; }
 
+.inspector-head { display: flex; align-items: center; justify-content: space-between; }
+.inspector-head h2 { margin: 12px 0 8px; }
+.scene-actions { display: flex; gap: 5px; }
+.scene-actions button { width: 29px; height: 29px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--muted); cursor: pointer; font-size: 16px; }
+.scene-actions button:hover { border-color: var(--accent); color: var(--accent); }
+.scene-actions #clear-all:hover { background: var(--accent); color: #fff; }
+.inspector-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; background: #f3ecdd; border-radius: 8px; }
+.inspector-tab { border: 0; border-radius: 6px; background: transparent; color: var(--muted); padding: 6px 3px; cursor: pointer; font-size: 12px; }
+.inspector-tab.active { background: #fff; color: var(--accent); box-shadow: 0 1px 3px rgba(43, 43, 43, 0.12); font-weight: 650; }
+.inspector-pane { padding-top: 6px; }
+
 .formula {
   background: #f3ecdd;
   border-radius: 6px;
@@ -172,12 +194,10 @@ button.danger:hover { background: var(--accent); color: #fff; }
   /* 触控目标放大 */
   .overlay .rotate-handle { r: 11; }
   .overlay .rotate-ring { r: 13; }
-  #tool-list { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 4px; }
-  .tool-group { flex: 0 0 auto; margin: 0; }
-  .tool-group ul { display: flex; gap: 6px; }
-  #tool-list li { flex: 0 0 auto; white-space: nowrap; margin-bottom: 0; }
+  #tool-list { display: flex; gap: 7px; overflow-x: auto; padding-bottom: 4px; }
+  .tool-group { flex: 0 0 142px; margin: 0; }
+  #tool-list li { white-space: nowrap; }
 }
-#clear-all { margin-top: 12px; }
 
 .ghost { opacity: 0.55; pointer-events: none; }
 .ghost-line { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; pointer-events: none; }

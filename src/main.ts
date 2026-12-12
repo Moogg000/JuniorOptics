@@ -46,6 +46,10 @@ const zoomOutBtn = must<HTMLButtonElement>('zoom-out');
 const screenViewSvg = must<SVGSVGElement>('screen-view-svg');
 const screenViewInfo = must<HTMLDivElement>('screen-view-info');
 const toggleLensBtn = must<HTMLButtonElement>('toggle-lens');
+const inspectorTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.inspector-tab'));
+const inspectorPanes = new Map(
+  Array.from(document.querySelectorAll<HTMLElement>('.inspector-pane')).map((pane) => [pane.id.replace('tab-', ''), pane]),
+);
 
 const SNAP = 1.5; // cm（吸附手感更大）
 const FOCUS_SNAP = 0.5; // cm：F 光源教学场景中关键物/像距的吸附范围
@@ -362,6 +366,19 @@ function refreshInspector(): void {
   );
 }
 
+function selectInspectorTab(name: string): void {
+  inspectorTabs.forEach((tab) => {
+    const active = tab.dataset.tab === name;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+  });
+  inspectorPanes.forEach((pane, key) => {
+    const active = key === name;
+    pane.classList.toggle('active', active);
+    pane.hidden = !active;
+  });
+}
+
 function syncAll(): void {
   for (const el of elements) { ensureNode(el); updateNodeTransform(el); }
   for (const [id, node] of Array.from(nodes)) {
@@ -601,9 +618,10 @@ window.addEventListener('keyup', (e) => {
 });
 
 /* ---------- 初始化 ---------- */
-buildToolbox(must<HTMLUListElement>('tool-list'), (kind) => {
+buildToolbox(must<HTMLDivElement>('tool-list'), (kind) => {
   setPlacing(placing === kind ? null : kind);
 });
+inspectorTabs.forEach((tab) => tab.addEventListener('click', () => selectInspectorTab(tab.dataset.tab ?? 'params')));
 drawGrid(gridGroup);
 zoomInBtn.addEventListener('click', () => zoomBy(1.25));
 zoomOutBtn.addEventListener('click', () => zoomBy(0.8));

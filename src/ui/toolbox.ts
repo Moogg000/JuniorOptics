@@ -12,12 +12,17 @@ export const TOOL_GROUPS: Array<{ title: string; tools: ElementKind[] }> = [
 
 export function buildToolbox(container: HTMLElement, onAdd: (kind: ElementKind) => void): void {
   container.innerHTML = '';
-  for (const group of TOOL_GROUPS) {
+  for (const [index, group] of TOOL_GROUPS.entries()) {
     const section = document.createElement('section');
     section.className = 'tool-group';
-    const heading = document.createElement('h3');
-    heading.textContent = group.title;
+    const heading = document.createElement('button');
+    heading.className = 'tool-group-toggle';
+    heading.type = 'button';
+    const expanded = index === 0 || group.title === '光源';
+    heading.setAttribute('aria-expanded', String(expanded));
+    heading.innerHTML = `<span>${group.title}</span><span class="tool-group-count">${group.tools.length}</span><span class="tool-group-chevron">⌄</span>`;
     const list = document.createElement('ul');
+    list.hidden = !expanded;
     for (const kind of group.tools) {
       const li = document.createElement('li');
       li.textContent = elementLabel(kind);
@@ -25,6 +30,11 @@ export function buildToolbox(container: HTMLElement, onAdd: (kind: ElementKind) 
       li.addEventListener('click', () => onAdd(kind));
       list.appendChild(li);
     }
+    heading.addEventListener('click', () => {
+      const open = list.hidden;
+      list.hidden = !open;
+      heading.setAttribute('aria-expanded', String(open));
+    });
     section.append(heading, list);
     container.appendChild(section);
   }

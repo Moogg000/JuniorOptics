@@ -59,20 +59,33 @@ export function clearGroup(g: SVGGElement): void {
   while (g.firstChild) g.removeChild(g.firstChild);
 }
 
+const rayNodes: SVGLineElement[] = [];
+
+/**
+ * 绘制光线。按索引复用已有的 line 节点、只更新属性，
+ * 这样 CSS transition 才能作用于端点与颜色，拖动元件时光路更平滑。
+ */
 export function drawSegments(g: SVGGElement, segments: Segment[]): void {
-  clearGroup(g);
-  for (const s of segments) {
+  for (let i = 0; i < segments.length; i++) {
+    let line = rayNodes[i];
+    if (!line || !line.isConnected) {
+      line = node('line', { class: 'ray' }) as SVGLineElement;
+      g.appendChild(line);
+      rayNodes[i] = line;
+    }
+    const s = segments[i];
     const a = toPx(s.a);
     const b = toPx(s.b);
-    g.appendChild(node('line', {
-      x1: a.x.toFixed(2), y1: a.y.toFixed(2),
-      x2: b.x.toFixed(2), y2: b.y.toFixed(2),
-      stroke: wavelengthToColor(s.wavelength),
-      'stroke-width': '1.6',
-      'stroke-opacity': String(Math.max(0.25, Math.min(1, s.intensity))),
-      class: 'ray',
-    }));
+    line.setAttribute('x1', a.x.toFixed(2));
+    line.setAttribute('y1', a.y.toFixed(2));
+    line.setAttribute('x2', b.x.toFixed(2));
+    line.setAttribute('y2', b.y.toFixed(2));
+    line.setAttribute('stroke', wavelengthToColor(s.wavelength));
+    line.setAttribute('stroke-width', '1.6');
+    line.setAttribute('stroke-opacity', String(Math.max(0.25, Math.min(1, s.intensity))));
   }
+  for (let i = segments.length; i < rayNodes.length; i++) rayNodes[i].remove();
+  rayNodes.length = segments.length;
 }
 
 export function drawImages(g: SVGGElement, images: ImageMarker[]): void {

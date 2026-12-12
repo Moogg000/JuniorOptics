@@ -1,6 +1,9 @@
 /** 右侧参数面板 + 计算过程 */
 import type { ElementKind, OpticalElement, ParamMeta } from '../engine/elements.js';
-import { ELEMENT_DEFS, SOURCE_DEFS, elementLabel } from '../engine/elements.js';
+import {
+  ELEMENT_DEFS, SOURCE_DEFS, elementLabel, emitRays, refractionReading, prismDeviation,
+} from '../engine/elements.js';
+import type { RefractionReading } from '../engine/elements.js';
 import type { ImageMarker } from '../engine/image.js';
 import type { Vec2 } from '../engine/vector.js';
 import {
@@ -55,16 +58,49 @@ export function renderInspector(
   container.querySelector('#delete-el')?.addEventListener('click', onDelete);
 }
 
+/* ---------- 介质读数辅助 ---------- */
+function firstReading(el: OpticalElement, sources: OpticalElement[]): RefractionReading | null {
+  let fallback: RefractionReading | null = null;
+  for (const s of sources) {
+    for (const ray of emitRays(s)) {
+      const reading = refractionReading(el, ray);
+      if (!reading || !Number.isFinite(reading.refracted)) continue;
+      // 优先展示能穿出介质的读数，未穿出的作为兜底
+      if (reading.exit !== null) return reading;
+      fallback ??= reading;
+    }
+  }
+  return fallback;
+}
+
+function deviationRange(el: OpticalElement, sources: OpticalElement[]): { red: number; violet: number } | null {
+  const reds: number[] = [];
+  const violets: number[] = [];
+  for (const s of sources) {
+    for (const ray of emitRays(s)) {
+      const d = prismDeviation(el, ray);
+      if (d === null) continue;
+      if (ray.wavelength >= 600) reds.push(d);
+      if (ray.wavelength <= 470) violets.push(d);
+    }
+  }
+  if (reds.length === 0 || violets.length === 0) return null;
+  const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  return { red: mean(reds), violet: mean(violets) };
+}
 /* ---------- 计算过程 ---------- */
 function fmt(n: number): string {
+  if (!Number.isFinite(n)) return '—';
   return Math.abs(n) < 1e-6 ? '0' : n.toFixed(2);
 }
 
 export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], images: ImageMarker[], screenHits?: Map<string, Vec2[]>): string {
   const p = el.params;
-  const pointSource = elements.find((e) => e.kind === 'point-source');
+  // 点光源与扇形光源都从一点发光，成像计算一视同仁（与 computeImages 保持一致）
+  const pointSource = elements.find((e) => e.kind === 'point-source' || e.kind === 'fan-source');
   const parallel = elements.find((e) => e.kind === 'parallel-source');
   const marker = images.find((m) => m.elementId === el.id);
+  const sources = elements.filter((e) => e.kind === 'point-source' || e.kind === 'fan-source' || e.kind === 'parallel-source');
 
   if (isLens(el.kind)) {
     const f = p.f ?? 10;
@@ -88,7 +124,7 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
         <div>焦距 f = ${fmt(f)} cm</div>
         <div class="conclusion">像距 v = f = ${fmt(f)} cm（实像/焦点）</div>`;
     }
-    return `<div class="formula">1/u + 1/v = 1/f</div><div>焦距 f = ${fmt(f)} cm</div><p class="hint">添加点光源或平行光后显示成像计算。</p>`;
+    return `<div class="formula">1/u + 1/v = 1/f</div><div>焦距 f = ${fmt(f)} cm</div><p class="hint">添加点光源、扇形光源或平行光后显示成像计算。</p>`;
   }
 
   if (el.kind === 'plane-mirror') {
@@ -105,29 +141,49 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
   if (el.kind === 'concave-mirror' || el.kind === 'convex-mirror') {
     const R = p.R ?? 20;
     const f = R / 2;
-    let html = `<div class="formula">f = R/2 = ${fmt(R)}/2 = ${fmt(f)} cm</div>`;
+    let extend = `<div class="formula">f = R/2 = ${fmt(R)}/2 = ${fmt(f)} cm</div>`;
     if (pointSource) {
       const u = objectDistance(el, pointSource.position);
       if (u > 1e-6) {
         const v = imageDistance(f, u);
-        html += `<div>物距 u = ${fmt(u)} cm</div>
+        extend += `<div>物距 u = ${fmt(u)} cm</div>
           <div>1/${fmt(u)} + 1/v = 1/${fmt(f)}</div>
           <div class="conclusion">${v !== null && v > 0 ? '实像' : '虚像'}${v !== null ? `，像距 v = ${fmt(v)} cm` : ''}</div>`;
       }
     }
-    return html + '<p class="hint">球面镜成像规律属于拓展内容。</p>';
+    return `<div class="formula">反射角 = 入射角</div>
+      <details class="extend"><summary>拓展：球面镜成像公式（选学）</summary>${extend}</details>`;
   }
 
   if (el.kind === 'glass-block') {
-    return `<div class="formula">光从空气进入玻璃：折射角 &lt; 入射角</div>
-      <div>折射率 n = ${fmt(p.n ?? 1.5)}，厚度 ${fmt(p.t ?? 4)} cm</div>
-      <div class="conclusion">出射光与入射光平行，但发生侧移</div>`;
+    const reading = firstReading(el, sources);
+    let html = `<div class="formula">光从空气进入玻璃：折射角 &lt; 入射角</div>
+      <div>折射率 n = ${fmt(p.n ?? 1.5)}，厚度 ${fmt(p.t ?? 4)} cm</div>`;
+    if (reading) {
+      html += `<div>入射角 θ₁ = ${fmt(reading.incident)}°，折射角 θ₂ = ${fmt(reading.refracted)}°</div>`;
+      if (reading.exit === null) {
+        html += '<div class="conclusion">光线没有穿出玻璃（在界面上被反射）</div>';
+      } else {
+        html += `<div>出射角 θ₃ = ${fmt(reading.exit)}°</div>
+          <div class="conclusion">出射光与入射光平行，侧移 ${fmt(reading.lateralShift ?? 0)} cm</div>`;
+      }
+    } else {
+      html += '<p class="hint">移动光源，让光线射入玻璃砖后显示角度与侧移。</p>';
+    }
+    return html;
   }
 
   if (el.kind === 'prism') {
-    return `<div class="formula">白光通过三棱镜发生色散</div>
-      <div>顶角 A = ${fmt(p.A ?? 60)}°，高度 ${fmt(p.H ?? 6)} cm</div>
-      <div class="conclusion">紫光偏折最大，红光偏折最小</div>`;
+    const devs = deviationRange(el, sources);
+    let html = `<div class="formula">白光通过三棱镜发生色散</div>
+      <div>顶角 A = ${fmt(p.A ?? 60)}°，高度 ${fmt(p.H ?? 6)} cm</div>`;
+    if (devs) {
+      html += `<div>偏向角：红光约 ${fmt(devs.red)}°，紫光约 ${fmt(devs.violet)}°</div>
+        <div class="conclusion">紫光偏折最大，红光偏折最小</div>`;
+    } else {
+      html += '<p class="hint">移动光源，让光线射入三棱镜后显示偏向角。</p>';
+    }
+    return html;
   }
 
   if (el.kind === 'point-source') {

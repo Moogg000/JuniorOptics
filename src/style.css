@@ -89,7 +89,12 @@ h3 { font-size: 13px; margin: 8px 0; }
 #axis-label { font-size: 12px; fill: var(--accent); }
 
 /* 光线 */
-.ray { pointer-events: none; }
+.ray {
+  pointer-events: none;
+  transition: x1 0.18s ease-out, y1 0.18s ease-out,
+              x2 0.18s ease-out, y2 0.18s ease-out,
+              stroke 0.18s ease-out, stroke-opacity 0.18s ease-out;
+}
 
 /* 元件 */
 .element { cursor: grab; }
@@ -98,12 +103,20 @@ h3 { font-size: 13px; margin: 8px 0; }
   fill: rgba(42, 157, 143, 0.14);
   stroke: var(--accent-2);
   stroke-width: 2;
+  transition: stroke 0.15s, fill 0.15s;
 }
-.element.selected .body { stroke: var(--accent); stroke-width: 2.5; }
+.element.selected .body { stroke: var(--accent); stroke-width: 2.5; fill: rgba(192, 57, 43, 0.10); }
+.element.selected .source-body { fill: var(--accent); }
 .element .handle { fill: var(--accent); }
-.element .hatch { stroke: #b9b0a0; stroke-width: 1; }
-.element .ray-hint { stroke: #b9b0a0; stroke-width: 1; stroke-dasharray: 3 2; }
+.element .cap { fill: var(--accent-2); }
+.element .hatch { stroke: #b0a794; stroke-width: 1; }
+.element .ray-hint { stroke: #b0a794; stroke-width: 1; stroke-dasharray: 3 2; }
+.element .glass-sheen { stroke: rgba(42, 157, 143, 0.45); stroke-width: 1; }
+.element .prism-apex { fill: none; stroke: var(--accent); stroke-width: 1.2; opacity: 0.7; }
+.element .screen-tick { stroke: var(--muted); stroke-width: 1; }
 .element .source-body { fill: var(--accent); stroke: none; }
+.element .source-ring { fill: none; stroke: var(--accent); stroke-width: 1; opacity: 0.5; }
+.element .source-bar { stroke: var(--accent); stroke-width: 4; stroke-linecap: round; }
 .element-screen .screen-body { stroke: var(--ink); stroke-width: 4; }
 
 /* 像点 */
@@ -141,10 +154,21 @@ button.danger:hover { background: var(--accent); color: #fff; }
 }
 .conclusion { color: var(--accent); font-weight: 600; margin-top: 6px; }
 
+.extend { margin: 6px 0; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.extend > summary { cursor: pointer; color: var(--accent-2); font-weight: 600; }
+.extend .formula { margin-top: 6px; }
+
 @media (max-width: 900px) {
-  #app { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto; }
-  #toolbox { border-right: none; border-bottom: 1px solid var(--line); }
-  #inspector { border-left: none; border-top: 1px solid var(--line); }
+  #app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) auto; }
+  #toolbox { border-right: none; border-bottom: 1px solid var(--line); padding: 10px 12px; }
+  #inspector { border-left: none; border-top: 1px solid var(--line); padding: 10px 12px; max-height: 42vh; }
+  #toolbox h2, #inspector h2 { margin: 4px 0 6px; }
+  .panel { padding: 10px 12px; }
+  /* 触控目标放大 */
+  .overlay .rotate-handle { r: 11; }
+  .overlay .rotate-ring { r: 13; }
+  #tool-list { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+  #tool-list li { flex: 0 0 auto; white-space: nowrap; margin-bottom: 0; }
 }
 #clear-all { margin-top: 12px; }
 
@@ -173,7 +197,3 @@ button.danger:hover { background: var(--accent); color: #fff; }
 .virtual-line { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; }
 
 .empty-hint { font-size: 14px; fill: var(--muted); text-anchor: middle; }
-@media (max-width: 900px) {
-  #tool-list { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
-  #tool-list li { flex: 0 0 auto; white-space: nowrap; margin-bottom: 0; }
-}

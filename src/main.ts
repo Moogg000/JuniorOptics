@@ -1,7 +1,8 @@
 /** 几何光学实验室 · 主入口 */
 import type { ElementKind, OpticalElement } from './engine/elements.js';
-import { defaultParams, elementLabel, localToWorld } from './engine/elements.js';
+import { defaultParams, elementLabel, localToWorld, worldToLocal } from './engine/elements.js';
 import type { Vec2 } from './engine/vector.js';
+import type { Segment } from './engine/ray.js';
 import { traceScene } from './engine/trace.js';
 import { computeImages, isLens, objectDistance, imageDistance, axialPoint } from './engine/image.js';
 import type { ImageMarker } from './engine/image.js';
@@ -15,18 +16,24 @@ import { renderInspector, renderCalc } from './ui/inspector.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-const svg = document.getElementById('workbench') as SVGSVGElement;
-const elementsGroup = document.getElementById('elements') as SVGGElement;
-const raysGroup = document.getElementById('rays') as SVGGElement;
-const imagesGroup = document.getElementById('images') as SVGGElement;
-const screenGroup = document.getElementById('screen-hits') as SVGGElement;
-const ghostGroup = document.getElementById('ghost') as SVGGElement;
-const overlayGroup = document.getElementById('overlay') as SVGGElement;
-const paramsEl = document.getElementById('params') as HTMLDivElement;
-const calcEl = document.getElementById('calc') as HTMLDivElement;
-const coordEl = document.getElementById('coord') as HTMLSpanElement;
-const snapHintEl = document.getElementById('snap-hint') as HTMLSpanElement;
-const axisLine = document.getElementById('main-axis') as SVGLineElement;
+function must<T extends Element>(id: string): T {
+  const n = document.getElementById(id);
+  if (!n) throw new Error(`缺少元素 #${id}`);
+  return n as unknown as T;
+}
+
+const svg = must<SVGSVGElement>('workbench');
+const elementsGroup = must<SVGGElement>('elements');
+const raysGroup = must<SVGGElement>('rays');
+const imagesGroup = must<SVGGElement>('images');
+const screenGroup = must<SVGGElement>('screen-hits');
+const ghostGroup = must<SVGGElement>('ghost');
+const overlayGroup = must<SVGGElement>('overlay');
+const paramsEl = must<HTMLDivElement>('params');
+const calcEl = must<HTMLDivElement>('calc');
+const coordEl = must<HTMLSpanElement>('coord');
+const snapHintEl = must<HTMLSpanElement>('snap-hint');
+const axisLine = must<SVGLineElement>('main-axis');
 
 const SNAP = 1.5; // cm（吸附手感更大）
 
@@ -95,7 +102,7 @@ function rebuildNode(el: OpticalElement): void {
   updateNodeTransform(el);
   if (selectedId === el.id) node.classList.add('selected');
 }
-function findEl(id: string | null): OpticalElement | undefined {
+function findEl(id: string | null | undefined): OpticalElement | undefined {
   return elements.find((e) => e.id === id);
 }
 
@@ -110,7 +117,7 @@ function drawDistLine(a: Vec2, b: Vec2, label: string, cls: string): void {
   overlayGroup.appendChild(text((pa.x + pb.x) / 2, (pa.y + pb.y) / 2 - 4, label, `dist-label ${cls}`));
 }
 
-function drawOverlay(images: ImageMarker[]): void {
+function drawOverlay(images: ImageMarker[], segments: Segment[]): void {
   clearGroup(overlayGroup);
   if (elements.length === 0) {
     overlayGroup.appendChild(text(400, 300, '点击左侧工具库添加元件', 'empty-hint'));
@@ -123,15 +130,42 @@ function drawOverlay(images: ImageMarker[]): void {
   // 名称
   overlayGroup.appendChild(text(p.x + 6, p.y - 10, elementLabel(sel.kind), 'el-name'));
 
-  // 虚像：画反向延长虚线（从元件到虚像点）
+  // 虚像：画反向延长虚线。优先从光线离开元件的位置（透镜面 / 镜面）
+  // 连到像点，符合"折射（反射）光线反向延长过像点"的几何关系。
   const imgMark = images.find((m) => m.elementId === sel.id);
   if (imgMark && imgMark.type === 'virtual') {
-    const a = toPx(sel.position);
-    const b = toPx(imgMark.point);
-    overlayGroup.appendChild(svgEl('line', {
-      x1: a.x.toFixed(2), y1: a.y.toFixed(2), x2: b.x.toFixed(2), y2: b.y.toFixed(2),
-      class: 'virtual-line',
-    }));
+    const ip = toPx(imgMark.point);
+    // 收集元件出射面上的不同出射点：同一几何光线会按波长分裂出多条副本，
+    // 必须按出射点去重，否则会画出两条重合的反向延长线
+    const pts: Array<{ s: Segment; lp: Vec2 }> = [];
+    const seen = new Set<string>();
+    for (const s of segments) {
+      const lp = worldToLocal(sel, s.a);
+      // 光线起点落在元件出射面上（局部 x≈0）且不是沿主光轴的光
+      if (Math.abs(lp.x) > 0.3 || Math.abs(lp.y) < 0.3) continue;
+      const key = `${s.a.x.toFixed(1)},${s.a.y.toFixed(1)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      pts.push({ s, lp });
+    }
+    // 取离主光轴最远的一上一下两条，虚线张角最大、最清晰
+    pts.sort((a, b) => a.lp.y - b.lp.y);
+    const picked = pts.length <= 2 ? pts : [pts[0], pts[pts.length - 1]];
+    for (const { s } of picked) {
+      const pa = toPx(s.a);
+      overlayGroup.appendChild(svgEl('line', {
+        x1: pa.x.toFixed(2), y1: pa.y.toFixed(2), x2: ip.x.toFixed(2), y2: ip.y.toFixed(2),
+        class: 'virtual-line',
+      }));
+    }
+    if (picked.length === 0) {
+      // 兜底：球面镜等无出射面数据时，从元件中心连到像点
+      const a = toPx(sel.position);
+      overlayGroup.appendChild(svgEl('line', {
+        x1: a.x.toFixed(2), y1: a.y.toFixed(2), x2: ip.x.toFixed(2), y2: ip.y.toFixed(2),
+        class: 'virtual-line',
+      }));
+    }
   }
 
   // 焦距
@@ -172,7 +206,18 @@ function drawOverlay(images: ImageMarker[]): void {
 }
 
 /* ---------- 渲染 ---------- */
+let opticsRaf = 0;
+
+/** 参数变化时用 rAF 合并重算，拖拽 / 滑块下保持流畅 */
 function refreshOptics(): void {
+  if (opticsRaf) return;
+  opticsRaf = requestAnimationFrame(() => {
+    opticsRaf = 0;
+    renderOptics();
+  });
+}
+
+function renderOptics(): void {
   const result = traceScene(elements);
   drawSegments(raysGroup, result.segments);
   const images = computeImages(elements);
@@ -180,7 +225,7 @@ function refreshOptics(): void {
   drawScreenHits(screenGroup, result.screenHits, elements);
   const sel = findEl(selectedId);
   renderCalc(calcEl, sel ?? null, elements, images, result.screenHits);
-  drawOverlay(images);
+  drawOverlay(images, result.segments);
   history.replaceState(null, '', `#config=${encodeScene(elements)}`);
 }
 
@@ -349,10 +394,10 @@ window.addEventListener('keydown', (e) => {
 });
 
 /* ---------- 初始化 ---------- */
-buildToolbox(document.getElementById('tool-list') as HTMLUListElement, (kind) => {
+buildToolbox(must<HTMLUListElement>('tool-list'), (kind) => {
   setPlacing(placing === kind ? null : kind);
 });
-drawGrid(document.getElementById('grid') as SVGGElement);
+drawGrid(must<SVGGElement>('grid'));
 document.getElementById('copy-link')?.addEventListener('click', async () => {
   const url = location.href;
   try {

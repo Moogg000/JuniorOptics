@@ -174,10 +174,10 @@ export function intersect(el: OpticalElement, ray: Ray): Hit | null {
     const sq = Math.sqrt(disc);
     const candidates = [-b - sq, -b + sq]
       .filter((t) => t > 1e-9)
-      .map((t) => add(localO, scale(localD, t)))
-      .filter((pl) => Math.abs(pl.y) <= half)
-      .sort((a, b2) => Math.abs(a.x) - Math.abs(b2.x));
-    for (const pl of candidates) {
+      .map((t) => ({ t, pl: add(localO, scale(localD, t)) }))
+      .filter(({ pl }) => Math.abs(pl.y) <= half)
+      .sort((a, b2) => Math.abs(a.pl.x) - Math.abs(b2.pl.x));
+    for (const { t, pl } of candidates) {
       const nLocal = normalize(sub(pl, c));
       return {
         point: localToWorld(el, pl),
@@ -192,7 +192,7 @@ export function intersect(el: OpticalElement, ray: Ray): Hit | null {
   }
 
   if (el.kind === 'glass-block') {
-    const poly = rectPoly(p.t ?? 4, p.w ?? 8);
+    const poly = mediumPoly(el);
     const h = rayPolygon(localO, localD, poly);
     if (!h) return null;
     return {
@@ -206,7 +206,7 @@ export function intersect(el: OpticalElement, ray: Ray): Hit | null {
   }
 
   if (el.kind === 'prism') {
-    const poly = prismPoly(p.A ?? 60, p.H ?? 6);
+    const poly = mediumPoly(el);
     const h = rayPolygon(localO, localD, poly);
     if (!h) return null;
     return {
@@ -274,9 +274,7 @@ export function propagate(el: OpticalElement, ray: Ray, hit: Hit): PropagationRe
 
   // 介质（玻璃砖 / 三棱镜）
   if (el.kind === 'glass-block' || el.kind === 'prism') {
-    const poly = el.kind === 'glass-block'
-      ? rectPoly(p.t ?? 4, p.w ?? 8)
-      : prismPoly(p.A ?? 60, p.H ?? 6);
+    const poly = mediumPoly(el);
     const n2 = el.kind === 'glass-block'
       ? (p.n ?? 1.5)
       : refractiveIndex(ray.wavelength);
@@ -311,6 +309,109 @@ export function propagate(el: OpticalElement, ray: Ray, hit: Hit): PropagationRe
   return { segments, rays };
 }
 
+/* ---------- 介质折射读数（用于计算过程面板） ---------- */
+
+/** 介质多边形（玻璃砖 / 三棱镜），默认值与元件默认参数一致 */
+function mediumPoly(el: OpticalElement): Vec2[] {
+  return el.kind === 'glass-block'
+    ? rectPoly(el.params.t ?? 5, el.params.w ?? 12)
+    : prismPoly(el.params.A ?? 60, el.params.H ?? 6);
+}
+
+export interface RefractionReading {
+  /** 入射角（度） */
+  incident: number;
+  /** 折射角（度） */
+  refracted: number;
+  /** 出射角（度），无出射光时为 null */
+  exit: number | null;
+  /** 侧移量（cm），仅平行板有意义 */
+  lateralShift: number | null;
+}
+
+const angleBetween = (d: Vec2, n: Vec2): number => {
+  const c = Math.max(-1, Math.min(1, Math.abs(dot(normalize(d), normalize(n)))));
+  return (Math.acos(c) * 180) / Math.PI;
+};
+
+/** 光线与介质表面的交点（含局部/世界坐标） */
+function mediumHit(el: OpticalElement, ray: Ray): { local: Vec2; world: Vec2; normal: Vec2; t: number } | null {
+  const localO = worldToLocal(el, ray.origin);
+  const localD = dirToLocal(el, ray.dir);
+  const poly = mediumPoly(el);
+  const h = rayPolygon(localO, localD, poly);
+  if (!h) return null;
+  return {
+    local: h.point,
+    world: localToWorld(el, h.point),
+    normal: dirToWorld(el, h.normal),
+    t: h.t,
+  };
+}
+
+/**
+ * 读取光线穿过介质后的角度与侧移。
+ * 侧移 = 出射光线相对入射方向的垂直偏移（cm）。
+ */
+export function refractionReading(el: OpticalElement, ray: Ray): RefractionReading | null {
+  if (el.kind !== 'glass-block' && el.kind !== 'prism') return null;
+  const n2 = el.kind === 'glass-block'
+    ? (el.params.n ?? 1.5)
+    : refractiveIndex(ray.wavelength);
+  const entry = mediumHit(el, ray);
+  if (!entry) return null;
+
+  const localD = dirToLocal(el, ray.dir);
+  const poly = mediumPoly(el);
+
+  const dInLocal = refract(localD, dirToLocal(el, entry.normal), 1, n2);
+  if (!dInLocal) return { incident: angleBetween(ray.dir, entry.normal), refracted: NaN, exit: null, lateralShift: null };
+
+  const dInWorld = dirToWorld(el, dInLocal);
+  const exit = rayPolygon(add(entry.local, scale(dInLocal, 1e-6)), dInLocal, poly);
+  const refracted = angleBetween(dInWorld, entry.normal);
+  if (!exit) {
+    return { incident: angleBetween(ray.dir, entry.normal), refracted, exit: null, lateralShift: null };
+  }
+  const exitWorld = localToWorld(el, exit.point);
+  const dOut = refract(dInLocal, exit.normal, n2, 1);
+  const exitAngle = dOut ? angleBetween(dirToWorld(el, dOut), dirToWorld(el, exit.normal)) : null;
+
+  let lateralShift: number | null = null;
+  if (el.kind === 'glass-block') {
+    // 出射光线与入射光线平行：侧移 = 两平行线间的垂直距离
+    const dir = normalize(ray.dir);
+    const nrm = perp(dir);
+    lateralShift = Math.abs(dot(sub(exitWorld, entry.world), nrm));
+  }
+
+  return { incident: angleBetween(ray.dir, entry.normal), refracted, exit: exitAngle, lateralShift };
+}
+
+/**
+ * 三棱镜偏向角：入射方向与最终出射方向的夹角（度）。
+ * 返回 null 表示无有效出射光。
+ */
+export function prismDeviation(el: OpticalElement, ray: Ray): number | null {
+  if (el.kind !== 'prism') return null;
+  const n = refractiveIndex(ray.wavelength);
+  const entry = mediumHit(el, ray);
+  if (!entry) return null;
+
+  const localD = dirToLocal(el, ray.dir);
+  const poly = mediumPoly(el);
+
+  const dInLocal = refract(localD, dirToLocal(el, entry.normal), 1, n);
+  if (!dInLocal) return null;
+  const exit = rayPolygon(add(entry.local, scale(dInLocal, 1e-6)), dInLocal, poly);
+  if (!exit) return null;
+  const dOut = refract(dInLocal, exit.normal, n, 1);
+  if (!dOut) return null;
+
+  const dOutWorld = dirToWorld(el, dOut);
+  const cos = Math.max(-1, Math.min(1, dot(normalize(ray.dir), normalize(dOutWorld))));
+  return (Math.acos(cos) * 180) / Math.PI;
+}
 /* ---------- 光源发射 ---------- */
 export function emitRays(el: OpticalElement): Ray[] {
   const rays: Ray[] = [];

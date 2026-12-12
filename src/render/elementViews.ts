@@ -68,10 +68,15 @@ export function createElementNode(el: OpticalElement, s: number): SVGGElement {
     case 'plane-mirror': {
       const L = p.L ?? 8;
       g.appendChild(node('line', { class: 'body', x1: '0', y1: `${-(L / 2) * s}`, x2: '0', y2: `${(L / 2) * s}` }));
-      for (let i = -2; i <= 2; i++) {
-        const y = (i * L / 5) * s;
-        g.appendChild(node('line', { class: 'hatch', x1: '0', y1: `${y}`, x2: `${0.8 * s}`, y2: `${y + 0.8 * s}` }));
+      // 镜背斜线（等距、更细）
+      const step = 0.8 * s;
+      for (let i = -3; i <= 3; i++) {
+        const y = i * step;
+        g.appendChild(node('line', { class: 'hatch', x1: '0', y1: `${y}`, x2: `${0.9 * s}`, y2: `${y + 0.9 * s}` }));
       }
+      // 两端封头
+      g.appendChild(node('circle', { class: 'cap', cx: '0', cy: `${-(L / 2) * s}`, r: '2' }));
+      g.appendChild(node('circle', { class: 'cap', cx: '0', cy: `${(L / 2) * s}`, r: '2' }));
       break;
     }
     case 'concave-mirror':
@@ -81,10 +86,14 @@ export function createElementNode(el: OpticalElement, s: number): SVGGElement {
     }
     case 'glass-block': {
       const t = p.t ?? 5, w = p.w ?? 12;
+      const x = (-t / 2) * s, y = (-w / 2) * s;
       g.appendChild(node('rect', {
-        class: 'body', x: `${(-t / 2) * s}`, y: `${(-w / 2) * s}`,
+        class: 'body', x: `${x}`, y: `${y}`,
         width: `${t * s}`, height: `${w * s}`,
       }));
+      // 玻璃质感：两条对角细线
+      g.appendChild(node('line', { class: 'glass-sheen', x1: `${x + 3}`, y1: `${y + 3}`, x2: `${x + t * s * 0.5}`, y2: `${y + w * s - 3}` }));
+      g.appendChild(node('line', { class: 'glass-sheen', x1: `${x + t * s * 0.5}`, y1: `${y + 3}`, x2: `${x + t * s - 3}`, y2: `${y + w * s * 0.55}` }));
       break;
     }
     case 'prism': {
@@ -94,6 +103,11 @@ export function createElementNode(el: OpticalElement, s: number): SVGGElement {
         class: 'body',
         points: `${(-W / 2) * s},${(H / 2) * s} ${(W / 2) * s},${(H / 2) * s} 0,${(-H / 2) * s}`,
       }));
+      // 顶角高亮
+      g.appendChild(node('path', {
+        class: 'prism-apex',
+        d: `M ${(-W / 2) * s + 4} ${(H / 2) * s - 4} L 0 ${(-H / 2) * s + 6} L ${(W / 2) * s - 4} ${(H / 2) * s - 4}`,
+      }));
       break;
     }
     case 'screen': {
@@ -101,18 +115,41 @@ export function createElementNode(el: OpticalElement, s: number): SVGGElement {
       g.appendChild(node('line', {
         class: 'body screen-body', x1: '0', y1: `${-(W / 2) * s}`, x2: '0', y2: `${(W / 2) * s}`,
       }));
+      // 屏面短刻度
+      const ticks = 5;
+      for (let i = 0; i <= ticks; i++) {
+        const y = (-(W / 2) + (i / ticks) * W) * s;
+        g.appendChild(node('line', { class: 'screen-tick', x1: '0', y1: `${y}`, x2: '4', y2: `${y}` }));
+      }
       break;
     }
     case 'point-source': {
       const spread = (p.angle ?? 120) * Math.PI / 180;
       const n = 8;
       for (let i = 0; i < n; i++) {
-        const t = n === 1 ? 0.5 : i / (n - 1);
+        const t = i / (n - 1);
         const a = (t - 0.5) * spread;
         const r = 2.2 * s;
         g.appendChild(node('line', {
           class: 'ray-hint',
-          x1: `${Math.cos(a) * 0.6 * s}`, y1: `${-Math.sin(a) * 0.6 * s}`,
+          x1: `${Math.cos(a) * 0.55 * s}`, y1: `${-Math.sin(a) * 0.55 * s}`,
+          x2: `${Math.cos(a) * r}`, y2: `${-Math.sin(a) * r}`,
+        }));
+      }
+      g.appendChild(node('circle', { class: 'body source-body', cx: '0', cy: '0', r: `${0.55 * s}` }));
+      g.appendChild(node('circle', { class: 'source-ring', cx: '0', cy: '0', r: `${0.8 * s}` }));
+      break;
+    }
+    case 'fan-source': {
+      const spread = (p.angle ?? 40) * Math.PI / 180;
+      const n = Math.max(2, Math.round(p.rays ?? 16));
+      const r = 2.0 * s;
+      for (let i = 0; i < Math.min(n, 24); i++) {
+        const t = i / (Math.min(n, 24) - 1);
+        const a = (t - 0.5) * spread;
+        g.appendChild(node('line', {
+          class: 'ray-hint',
+          x1: `${Math.cos(a) * 0.55 * s}`, y1: `${-Math.sin(a) * 0.55 * s}`,
           x2: `${Math.cos(a) * r}`, y2: `${-Math.sin(a) * r}`,
         }));
       }
@@ -132,6 +169,12 @@ export function createElementNode(el: OpticalElement, s: number): SVGGElement {
           x2: `${cx + Math.cos(el.rotation) * 1.5 * s}`, y2: `${cy - Math.sin(el.rotation) * 1.5 * s}`,
         }));
       }
+      // 光源体（短粗横条）
+      g.appendChild(node('line', {
+        class: 'source-bar',
+        x1: `${-Math.sin(el.rotation) * 1.2 * s}`, y1: `${Math.cos(el.rotation) * 1.2 * s}`,
+        x2: `${Math.sin(el.rotation) * 1.2 * s}`, y2: `${-Math.cos(el.rotation) * 1.2 * s}`,
+      }));
       break;
     }
   }

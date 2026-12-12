@@ -1,5 +1,5 @@
 /** 像点计算与初中成像性质描述 */
-import { OpticalElement, LensKind, MirrorKind, worldToLocal, localToWorld } from './elements.js';
+import { OpticalElement, LensKind, worldToLocal, localToWorld } from './elements.js';
 import type { Vec2 } from './vector.js';
 
 export interface ImageMarker {

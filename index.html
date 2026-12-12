@@ -11,7 +11,7 @@
       <aside id="toolbox" class="panel">
         <h2>光学工具库</h2>
         <ul id="tool-list"></ul>
-        <p class="hint">点击元件添加到工作台；拖拽元件靠近主光轴会自动吸附。</p>
+        <p class="hint">点击元件添加到工作台；拖拽元件靠近主光轴会自动吸附。滚轮缩放，空格 / 中键拖动平移。</p>
         <button id="copy-link" class="danger">复制场景链接</button>
         <button id="clear-all" class="danger">清空工作台</button>
       </aside>
@@ -20,7 +20,7 @@
         <svg id="workbench" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid meet">
           <g id="grid"></g>
           <line id="main-axis" x1="0" y1="300" x2="800" y2="300"></line>
-          <polygon class="axis-arrow" points="799,300 786,294 786,306"></polygon>
+          <polygon id="axis-arrow" class="axis-arrow" points="799,300 786,294 786,306"></polygon>
           <text id="axis-label" x="766" y="290">主光轴</text>
           <g id="rays"></g>
           <g id="elements"></g>
@@ -29,6 +29,11 @@
           <g id="ghost"></g>
           <g id="overlay"></g>
         </svg>
+        <div id="zoom-controls">
+          <button id="zoom-out" type="button" title="缩小">−</button>
+          <button id="zoom-reset" type="button" title="重置缩放">100%</button>
+          <button id="zoom-in" type="button" title="放大">+</button>
+        </div>
         <div id="statusbar">
           <span id="coord">坐标：(0.0, 0.0) cm</span>
           <span id="snap-hint"></span>

@@ -7,6 +7,8 @@ import { traceScene } from './engine/trace.js';
 import { computeImages, isLens, objectDistance, imageDistance, axialPoint } from './engine/image.js';
 import type { ImageMarker } from './engine/image.js';
 import { encodeScene, decodeScene, nextId } from './engine/scene.js';
+import { viewBox, zoomAt, panView, BASE_W, BASE_H } from './engine/view.js';
+import type { ViewState, ViewBox } from './engine/view.js';
 import { createElementNode } from './render/elementViews.js';
 import {
   SCALE, toPx, drawGrid, drawSegments, drawImages, drawScreenHits, clearGroup,
@@ -34,8 +36,23 @@ const calcEl = must<HTMLDivElement>('calc');
 const coordEl = must<HTMLSpanElement>('coord');
 const snapHintEl = must<HTMLSpanElement>('snap-hint');
 const axisLine = must<SVGLineElement>('main-axis');
+const axisArrow = must<SVGPolygonElement>('axis-arrow');
+const axisLabel = must<SVGTextElement>('axis-label');
+const gridGroup = must<SVGGElement>('grid');
+const zoomLabel = must<HTMLButtonElement>('zoom-reset');
+const zoomInBtn = must<HTMLButtonElement>('zoom-in');
+const zoomOutBtn = must<HTMLButtonElement>('zoom-out');
 
 const SNAP = 1.5; // cm（吸附手感更大）
+
+/* ---------- 工作台视图（缩放 / 平移） ---------- */
+const view: ViewState = { scale: 1, cx: BASE_W / 2, cy: BASE_H / 2 };
+let spaceDown = false;
+let panning = false;
+let panLast: { x: number; y: number } | null = null;
+let pinchDist = 0;
+const pointers = new Map<number, { x: number; y: number }>();
+let gridRaf = 0;
 
 const elements: OpticalElement[] = [];
 const nodes = new Map<string, SVGGElement>();
@@ -66,6 +83,47 @@ function eventToCm(e: PointerEvent): Vec2 {
   if (!ctm) return { x: 0, y: 0 };
   const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
   return { x: (p.x - 400) / SCALE, y: (300 - p.y) / SCALE };
+}
+
+/** 浏览器坐标 -> SVG 用户坐标（viewBox 坐标） */
+function clientToViewBox(clientX: number, clientY: number): Vec2 {
+  const ctm = svg.getScreenCTM();
+  if (!ctm) return { x: view.cx, y: view.cy };
+  const p = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
+  return { x: p.x, y: p.y };
+}
+
+/** 应用视图：改 viewBox，主光轴延伸到视野两端，并重绘网格 */
+function applyView(): void {
+  const vb = viewBox(view);
+  svg.setAttribute('viewBox', `${vb.x.toFixed(2)} ${vb.y.toFixed(2)} ${vb.w.toFixed(2)} ${vb.h.toFixed(2)}`);
+  const ax = vb.x + vb.w;
+  axisLine.setAttribute('x1', vb.x.toFixed(2));
+  axisLine.setAttribute('x2', ax.toFixed(2));
+  axisLine.setAttribute('y1', '300');
+  axisLine.setAttribute('y2', '300');
+  axisArrow.setAttribute('points', `${ax.toFixed(2)},300 ${(ax - 13).toFixed(2)},294 ${(ax - 13).toFixed(2)},306`);
+  axisLabel.setAttribute('x', (ax - 34).toFixed(2));
+  axisLabel.setAttribute('y', '290');
+  zoomLabel.textContent = `${Math.round(view.scale * 100)}%`;
+  scheduleGrid(vb);
+}
+
+/** 用 rAF 合并网格重绘，滚轮 / 捏合时保持流畅 */
+function scheduleGrid(vb?: ViewBox): void {
+  if (gridRaf) return;
+  gridRaf = requestAnimationFrame(() => {
+    gridRaf = 0;
+    const b = vb ?? viewBox(view);
+    drawGrid(gridGroup, b.x, b.y, b.x + b.w, b.y + b.h);
+  });
+}
+
+/** 以视野中心为锚点缩放（按钮用） */
+function zoomBy(factor: number): void {
+  const vb = viewBox(view);
+  Object.assign(view, zoomAt(view, { x: vb.x + vb.w / 2, y: vb.y + vb.h / 2 }, factor));
+  applyView();
 }
 
 function snapToAxis(p: Vec2): { pos: Vec2; snapped: 'axis' | 'origin' | null } {
@@ -308,15 +366,45 @@ function drawGhost(cm: Vec2 | null): void {
   ghostGroup.appendChild(ghost);
 }
 svg.addEventListener('pointerdown', (e) => {
-  if (!placing) return;
-  e.stopPropagation();
-  const cm = eventToCm(e);
-  const { pos, snapped } = snapToAxis(cm);
-  addElement(placing, pos, 0);
-  setPlacing(null);
-  snapHintEl.textContent = snapped === 'origin' ? '已吸附到原点' : snapped === 'axis' ? '已吸附到主光轴' : '';
-  window.setTimeout(() => { if (!placing) snapHintEl.textContent = ''; }, 1200);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  // 双指捏合缩放：取消单指拖拽 / 旋转
+  if (pointers.size === 2) {
+    draggingId = null;
+    rotatingId = null;
+    panning = false;
+    svg.classList.remove('panning');
+    const [a, b] = [...pointers.values()];
+    pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+    for (const id of pointers.keys()) { try { svg.setPointerCapture(id); } catch { /* ignore */ } }
+    return;
+  }
+  if (placing) {
+    e.stopPropagation();
+    const cm = eventToCm(e);
+    const { pos, snapped } = snapToAxis(cm);
+    addElement(placing, pos, 0);
+    setPlacing(null);
+    snapHintEl.textContent = snapped === 'origin' ? '已吸附到原点' : snapped === 'axis' ? '已吸附到主光轴' : '';
+    window.setTimeout(() => { if (!placing) snapHintEl.textContent = ''; }, 1200);
+    return;
+  }
+  if (spaceDown || e.button === 1) {
+    e.preventDefault();
+    panning = true;
+    panLast = { x: e.clientX, y: e.clientY };
+    draggingId = null;
+    rotatingId = null;
+    svg.classList.add('panning');
+    try { svg.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  }
 });
+
+svg.addEventListener('wheel', (e: WheelEvent) => {
+  e.preventDefault();
+  const factor = Math.exp(-e.deltaY * 0.0015);
+  Object.assign(view, zoomAt(view, clientToViewBox(e.clientX, e.clientY), factor));
+  applyView();
+}, { passive: false });
 
 elementsGroup.addEventListener('dblclick', (e) => {
   const target = (e.target as Element).closest('.element') as SVGGElement | null;
@@ -327,6 +415,7 @@ elementsGroup.addEventListener('dblclick', (e) => {
 
 /* ---------- 旋转手柄拖拽 ---------- */
 overlayGroup.addEventListener('pointerdown', (e) => {
+  if (spaceDown || e.button === 1) return;
   const target = (e.target as Element).closest('.rotate-handle') as SVGCircleElement | null;
   const id = target?.getAttribute('data-id');
   const el = findEl(id);
@@ -338,7 +427,7 @@ overlayGroup.addEventListener('pointerdown', (e) => {
 
 /* ---------- 拖拽 + 吸附 ---------- */
 elementsGroup.addEventListener('pointerdown', (e) => {
-  if (placing) return;
+  if (placing || spaceDown || e.button === 1) return;
   const target = (e.target as Element).closest('.element') as SVGGElement | null;
   const id = target?.getAttribute('data-id');
   const el = findEl(id);
@@ -355,6 +444,28 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
   const cm = eventToCm(e);
   coordEl.textContent = `坐标：(${cm.x.toFixed(1)}, ${cm.y.toFixed(1)}) cm`;
   if (placing) { drawGhost(cm); return; }
+  if (panning && panLast) {
+    const rect = svg.getBoundingClientRect();
+    const vb = viewBox(view);
+    const dx = (e.clientX - panLast.x) * (vb.w / rect.width);
+    const dy = (e.clientY - panLast.y) * (vb.h / rect.height);
+    panLast = { x: e.clientX, y: e.clientY };
+    Object.assign(view, panView(view, dx, dy));
+    applyView();
+    return;
+  }
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    const dist = Math.hypot(a.x - b.x, a.y - b.y);
+    if (dist > 0 && pinchDist > 0) {
+      const anchor = clientToViewBox((a.x + b.x) / 2, (a.y + b.y) / 2);
+      Object.assign(view, zoomAt(view, anchor, dist / pinchDist));
+      pinchDist = dist;
+      applyView();
+    }
+    return;
+  }
   if (rotatingId) {
     const el = findEl(rotatingId);
     if (!el) return;
@@ -377,14 +488,30 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
   refreshOptics();
 });
 
-window.addEventListener('pointerup', () => {
+function endPointer(e: PointerEvent): void {
+  pointers.delete(e.pointerId);
+  if (pointers.size < 2) pinchDist = 0;
+  if (pointers.size === 0) {
+    panning = false;
+    panLast = null;
+    svg.classList.remove('panning');
+  }
   draggingId = null;
   rotatingId = null;
   axisLine.classList.remove('active');
   if (!placing) snapHintEl.textContent = '';
-});
+}
+window.addEventListener('pointerup', endPointer);
+window.addEventListener('pointercancel', endPointer);
 
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space') {
+    const tag = (e.target as HTMLElement)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
+    if (!spaceDown) { spaceDown = true; svg.classList.add('space'); }
+    e.preventDefault();
+    return;
+  }
   if (e.key === 'Escape' && placing) { setPlacing(null); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
     const tag = (e.target as HTMLElement)?.tagName;
@@ -392,12 +519,21 @@ window.addEventListener('keydown', (e) => {
     removeElement(selectedId);
   }
 });
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') { spaceDown = false; svg.classList.remove('space'); }
+});
 
 /* ---------- 初始化 ---------- */
 buildToolbox(must<HTMLUListElement>('tool-list'), (kind) => {
   setPlacing(placing === kind ? null : kind);
 });
-drawGrid(must<SVGGElement>('grid'));
+drawGrid(gridGroup);
+zoomInBtn.addEventListener('click', () => zoomBy(1.25));
+zoomOutBtn.addEventListener('click', () => zoomBy(0.8));
+zoomLabel.addEventListener('click', () => {
+  Object.assign(view, { scale: 1, cx: BASE_W / 2, cy: BASE_H / 2 });
+  applyView();
+});
 document.getElementById('copy-link')?.addEventListener('click', async () => {
   const url = location.href;
   try {
@@ -438,3 +574,4 @@ function loadInitial(): void {
 }
 
 loadInitial();
+applyView();

@@ -21,6 +21,7 @@ const {
   traceScene, computeImages, emitRays, imageDistance, lensImageDescription,
   refractiveIndex, reflect, refract,
   decodeScene, encodeScene, sanitizeSceneData,
+  viewBox, zoomAt, panView, clampScale, MIN_SCALE, MAX_SCALE,
 } = engine;
 
 let pass = 0, fail = 0;
@@ -130,6 +131,25 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
 
   ok(sanitizeSceneData({}).length === 0, 'sanitize rejects non-array');
   ok(decodeScene('not-base64!!!') === null, 'decode garbage returns null');
+}
+
+// 12. 工作台视图：viewBox / 锚点缩放 / 平移 / 边界
+{
+  const v0 = { scale: 1, cx: 400, cy: 300 };
+  const vb = viewBox(v0);
+  ok(close(vb.x, 0) && close(vb.y, 0) && close(vb.w, 800) && close(vb.h, 600), 'viewBox base');
+
+  const z = zoomAt(v0, { x: 500, y: 300 }, 2);
+  ok(close(z.scale, 2), 'zoom doubles scale');
+  const vb2 = viewBox(z);
+  ok(close((500 - vb.x) / vb.w, (500 - vb2.x) / vb2.w, 1e-6), 'zoom keeps anchor position');
+
+  const p = panView(v0, 20, 10);
+  ok(close(p.cx, 380) && close(p.cy, 290), 'pan shifts center');
+
+  ok(clampScale(0.01) === MIN_SCALE, 'clamp to min');
+  ok(clampScale(100) === MAX_SCALE, 'clamp to max');
+  ok(clampScale(NaN) === 1, 'clamp invalid falls back to 1');
 }
 
 console.log(`\n引擎测试：${pass} 通过, ${fail} 失败`);

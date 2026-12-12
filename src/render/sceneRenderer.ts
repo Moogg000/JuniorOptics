@@ -23,32 +23,46 @@ function node(tag: string, attrs: Record<string, string>): SVGElement {
   return n;
 }
 
-export function drawGrid(g: SVGGElement): void {
-  for (let x = 0; x <= VIEW_W; x += SCALE) {
-    const major = x % (SCALE * 5) === 0;
+export function drawGrid(
+  g: SVGGElement,
+  x0 = 0,
+  y0 = 0,
+  x1 = VIEW_W,
+  y1 = VIEW_H,
+): void {
+  clearGroup(g);
+  // 按 cm 对齐画线，覆盖任意缩放 / 平移后的视野
+  const cx0 = Math.ceil((x0 - CX) / SCALE);
+  const cx1 = Math.floor((x1 - CX) / SCALE);
+  for (let cm = cx0; cm <= cx1; cm++) {
+    const x = CX + cm * SCALE;
+    const major = cm % 5 === 0;
     g.appendChild(node('line', {
-      x1: String(x), y1: '0', x2: String(x), y2: String(VIEW_H),
+      x1: String(x), y1: String(y0), x2: String(x), y2: String(y1),
       class: major ? 'grid major' : 'grid',
     }));
   }
-  for (let y = 0; y <= VIEW_H; y += SCALE) {
-    const major = y % (SCALE * 5) === 0;
+  const cy0 = Math.ceil((CY - y1) / SCALE);
+  const cy1 = Math.floor((CY - y0) / SCALE);
+  for (let cm = cy0; cm <= cy1; cm++) {
+    const y = CY - cm * SCALE;
+    const major = cm % 5 === 0;
     g.appendChild(node('line', {
-      x1: '0', y1: String(y), x2: String(VIEW_W), y2: String(y),
+      x1: String(x0), y1: String(y), x2: String(x1), y2: String(y),
       class: major ? 'grid major' : 'grid',
     }));
   }
   // 坐标刻度（每 5 cm）
-  for (let x = 0; x <= VIEW_W; x += SCALE * 5) {
-    const cm = (x - CX) / SCALE;
-    if (cm === 0) continue;
+  for (let cm = cx0; cm <= cx1; cm++) {
+    if (cm === 0 || cm % 5 !== 0) continue;
+    const x = CX + cm * SCALE;
     const t = node('text', { x: String(x + 2), y: String(CY + 12), class: 'axis-tick' }) as SVGTextElement;
     t.textContent = String(cm);
     g.appendChild(t);
   }
-  for (let y = 0; y <= VIEW_H; y += SCALE * 5) {
-    const cm = (CY - y) / SCALE;
-    if (cm === 0) continue;
+  for (let cm = cy0; cm <= cy1; cm++) {
+    if (cm === 0 || cm % 5 !== 0) continue;
+    const y = CY - cm * SCALE;
     const t = node('text', { x: String(CX + 4), y: String(y + 10), class: 'axis-tick' }) as SVGTextElement;
     t.textContent = String(cm);
     g.appendChild(t);

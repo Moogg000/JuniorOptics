@@ -205,3 +205,36 @@ button.danger:hover { background: var(--accent); color: #fff; }
 .virtual-line { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; }
 
 .empty-hint { font-size: 14px; fill: var(--muted); text-anchor: middle; }
+
+/* 缩放控件 */
+#stage { position: relative; }
+#workbench.space { cursor: grab; }
+#workbench.panning { cursor: grabbing; }
+#zoom-controls {
+  position: absolute;
+  right: 12px;
+  bottom: 44px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(43, 43, 43, 0.10);
+}
+#zoom-controls button {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+#zoom-controls button:hover { border-color: var(--accent); color: var(--accent); }
+#zoom-reset { min-width: 46px; font-size: 12px; }

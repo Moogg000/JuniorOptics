@@ -169,3 +169,5 @@ button.danger:hover { background: var(--accent); color: #fff; }
 .dist-line.v { stroke: var(--accent); }
 .dist-label.u { fill: var(--accent-2); }
 .dist-label.v { fill: var(--accent); }
+
+.virtual-line { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; }

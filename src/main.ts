@@ -110,7 +110,7 @@ function drawDistLine(a: Vec2, b: Vec2, label: string, cls: string): void {
   overlayGroup.appendChild(text((pa.x + pb.x) / 2, (pa.y + pb.y) / 2 - 4, label, `dist-label ${cls}`));
 }
 
-function drawOverlay(): void {
+function drawOverlay(images: ImageMarker[]): void {
   clearGroup(overlayGroup);
   const sel = findEl(selectedId);
   if (!sel) return;
@@ -118,6 +118,17 @@ function drawOverlay(): void {
 
   // 名称
   overlayGroup.appendChild(text(p.x + 6, p.y - 10, elementLabel(sel.kind), 'el-name'));
+
+  // 虚像：画反向延长虚线（从元件到虚像点）
+  const imgMark = images.find((m) => m.elementId === sel.id);
+  if (imgMark && imgMark.type === 'virtual') {
+    const a = toPx(sel.position);
+    const b = toPx(imgMark.point);
+    overlayGroup.appendChild(svgEl('line', {
+      x1: a.x.toFixed(2), y1: a.y.toFixed(2), x2: b.x.toFixed(2), y2: b.y.toFixed(2),
+      class: 'virtual-line',
+    }));
+  }
 
   // 焦距
   let f: number | null = null;
@@ -165,7 +176,7 @@ function refreshOptics(): void {
   drawScreenHits(screenGroup, result.screenHits, elements);
   const sel = findEl(selectedId);
   renderCalc(calcEl, sel ?? null, elements, images, result.screenHits);
-  drawOverlay();
+  drawOverlay(images);
   history.replaceState(null, '', `#config=${encodeScene(elements)}`);
 }
 
@@ -331,6 +342,17 @@ buildToolbox(document.getElementById('tool-list') as HTMLUListElement, (kind) =>
   setPlacing(placing === kind ? null : kind);
 });
 drawGrid(document.getElementById('grid') as SVGGElement);
+document.getElementById('copy-link')?.addEventListener('click', async () => {
+  const url = location.href;
+  try {
+    await navigator.clipboard.writeText(url);
+    snapHintEl.textContent = '已复制场景链接';
+  } catch {
+    snapHintEl.textContent = url;
+  }
+  window.setTimeout(() => { if (!placing) snapHintEl.textContent = ''; }, 1600);
+});
+
 document.getElementById('clear-all')?.addEventListener('click', () => {
   elements.length = 0;
   nodes.forEach((n) => n.remove());

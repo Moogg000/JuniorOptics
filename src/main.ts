@@ -425,7 +425,7 @@ function loadInitial(): void {
       elements.push({
         id: nextId(), kind: d.kind,
         position: { x: d.pos[0], y: d.pos[1] },
-        rotation: d.rot, params: { ...d.params },
+        rotation: d.rot, params: { ...defaultParams(d.kind), ...d.params },
       });
     }
     syncAll();

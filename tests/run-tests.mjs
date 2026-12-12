@@ -20,6 +20,7 @@ const engine = await import(pathToFileURL(outfile).href + '?t=' + Date.now());
 const {
   traceScene, computeImages, emitRays, imageDistance, lensImageDescription,
   refractiveIndex, reflect, refract,
+  decodeScene, encodeScene, sanitizeSceneData,
 } = engine;
 
 let pass = 0, fail = 0;
@@ -104,6 +105,31 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
   const outs = r.segments.filter((s) => s.a.x > 0.1);
   ok(outs.length > 0 && outs.every((s) => ang(s) < -10), 'prism deflects');
   ok(new Set(r.segments.map((s) => s.wavelength)).size >= 4, 'prism dispersion');
+}
+
+// 11. 场景链接：损坏条目丢弃 + 合法场景往返
+{
+  const good = [
+    { id: 'a', kind: 'fan-source', position: { x: -20, y: 0 }, rotation: 0, params: { wavelength: 0, rays: 16, angle: 40 } },
+    { id: 'b', kind: 'convex-lens', position: { x: 0, y: 0 }, rotation: 0, params: { f: 10, D: 6, n: 1.5 } },
+  ];
+  const code = encodeScene(good);
+  const back = decodeScene('#config=' + code);
+  ok(back !== null && back.length === 2, 'scene link roundtrip');
+  ok(!!back && back[1].kind === 'convex-lens' && back[1].params.f === 10, 'scene link keeps params');
+
+  const messy = '#config=' + Buffer.from(JSON.stringify([
+    { kind: 'bogus', pos: [0, 0], rot: 0, params: {} },
+    { kind: 'fan-source', pos: [0, 0], rot: 0, params: {} },
+    { kind: 'convex-lens', pos: ['x', 0], rot: 0, params: {} },
+    { kind: 'convex-lens', pos: [0, 0], rot: 0, params: { f: 8, D: 5, n: 1.5 } },
+  ])).toString('base64');
+  const cleaned = decodeScene(messy);
+  ok(cleaned !== null && cleaned.length === 2, 'sanitize drops invalid scene items');
+  ok(!!cleaned && cleaned[0].kind === 'fan-source' && cleaned[1].params.f === 8, 'sanitize keeps valid items');
+
+  ok(sanitizeSceneData({}).length === 0, 'sanitize rejects non-array');
+  ok(decodeScene('not-base64!!!') === null, 'decode garbage returns null');
 }
 
 console.log(`\n引擎测试：${pass} 通过, ${fail} 失败`);

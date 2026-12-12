@@ -23,3 +23,6 @@ yarn-debug.log*
 
 # 进度文档不上传（仅本地保留）
 PROGRESS.md
+TODO.md
+test-results/
+playwright-report/

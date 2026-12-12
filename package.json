@@ -8,9 +8,13 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node tests/run-tests.mjs"
+    "test": "node tests/run-tests.mjs",
+    "test:ui": "playwright test",
+    "test:visual:update": "playwright test --update-snapshots",
+    "test:all": "npm test && npm run build && npm run test:ui"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
   },

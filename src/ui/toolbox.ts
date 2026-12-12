@@ -25,7 +25,8 @@ export function buildToolbox(container: HTMLElement, onAdd: (kind: ElementKind) 
     list.hidden = !expanded;
     for (const kind of group.tools) {
       const li = document.createElement('li');
-      li.textContent = elementLabel(kind);
+      const icon = kind.includes('lens') ? '◐' : kind.includes('mirror') ? '│' : kind === 'prism' ? '△' : kind.includes('source') ? '✦' : kind === 'screen' ? '▯' : '▭';
+      li.innerHTML = `<span aria-hidden="true">${icon}</span>&nbsp;${elementLabel(kind)}`;
       li.dataset.tool = kind;
       li.addEventListener('click', () => onAdd(kind));
       list.appendChild(li);

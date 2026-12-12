@@ -7,3 +7,4 @@ export * from './trace.js';
 export * from './image.js';
 export * from './scene.js';
 export * from './view.js';
+export * from './presets.js';

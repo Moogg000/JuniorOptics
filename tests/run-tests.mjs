@@ -17,6 +17,9 @@ await build({
   logLevel: 'silent',
 });
 const engine = await import(pathToFileURL(outfile).href + '?t=' + Date.now());
+const historyFile = path.resolve('node_modules/.cache/history-test.mjs');
+await build({ entryPoints: [path.resolve('src/ui/history.ts')], bundle: true, format: 'esm', platform: 'node', outfile: historyFile, logLevel: 'silent' });
+const { HistoryStack } = await import(pathToFileURL(historyFile).href + '?t=' + Date.now());
 const {
   traceScene, computeImages, emitRays, imageDistance, lensImageDescription,
   refractiveIndex, reflect, refract,
@@ -196,6 +199,17 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
 
   const defs = defaultParams('f-source');
   ok(defs.height === 4 && defs.wavelength === 0, 'f-source default params');
+}
+
+// 14. UI 历史栈：撤销/重做/新操作清除重做项
+{
+  const h = new HistoryStack(2);
+  h.push('a'); h.push('b'); h.push('c');
+  ok(h.undo('now') === 'c', 'history undo returns newest snapshot');
+  ok(h.redo('current') === 'now', 'history redo restores undone snapshot');
+  h.undo('later'); h.push('fresh');
+  ok(h.redo('current') === null, 'new history item clears redo stack');
+  ok(h.undo('current') === 'fresh' && h.undo('current') === 'b', 'history respects size limit');
 }
 
 console.log(`\n引擎测试：${pass} 通过, ${fail} 失败`);

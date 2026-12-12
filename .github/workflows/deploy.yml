@@ -16,7 +16,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # 截图基准由 Windows Chromium 生成；固定 runner 保证视觉回归可重复。
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -29,6 +30,15 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: Install Chromium for UI tests
+        run: npx playwright install chromium
+
+      - name: UI and visual regression tests
+        run: npm run test:ui
 
       - name: Build
         run: npm run build

@@ -17,6 +17,7 @@
           <img class="brand-icon" src="/JuniorOptics/icon-192.png" alt="几何光学实验室图标" />
           <h2>光学工具库</h2>
         </div>
+        <div id="preset-list" class="preset-list" aria-label="预设实验"></div>
         <div id="tool-list"></div>
         <details id="tool-help" class="tool-help">
           <summary>使用提示</summary>
@@ -42,6 +43,7 @@
           <button id="zoom-reset" type="button" title="重置缩放">100%</button>
           <button id="zoom-in" type="button" title="放大">+</button>
         </div>
+        <label id="principal-toggle"><input id="principal-rays" type="checkbox" /> 显示凸透镜三条主光线</label>
         <div id="statusbar">
           <span id="coord">坐标：(0.0, 0.0) cm</span>
           <span id="snap-hint"></span>
@@ -52,6 +54,10 @@
         <div class="inspector-head">
           <h2>实验面板</h2>
           <div class="scene-actions" aria-label="场景操作">
+            <button id="undo" type="button" title="撤销 (Ctrl+Z)" aria-label="撤销">↶</button>
+            <button id="redo" type="button" title="重做 (Ctrl+Shift+Z)" aria-label="重做">↷</button>
+            <button id="projection" type="button" title="课堂投影模式" aria-label="课堂投影模式">▣</button>
+            <button id="contrast" type="button" title="高对比度与色觉友好显示" aria-label="高对比度与色觉友好显示">◐</button>
             <button id="copy-link" type="button" title="复制场景链接" aria-label="复制场景链接">↗</button>
             <button id="clear-all" type="button" title="清空工作台" aria-label="清空工作台">⌫</button>
           </div>
@@ -60,6 +66,7 @@
           <button class="inspector-tab active" role="tab" aria-selected="true" aria-controls="tab-params" data-tab="params">参数</button>
           <button class="inspector-tab" role="tab" aria-selected="false" aria-controls="tab-image" data-tab="image">成像</button>
           <button class="inspector-tab" role="tab" aria-selected="false" aria-controls="tab-calc" data-tab="calc">推导</button>
+          <button class="inspector-tab" role="tab" aria-selected="false" aria-controls="tab-records" data-tab="records">记录</button>
         </div>
         <section id="tab-params" class="inspector-pane active" role="tabpanel">
           <div id="params"><p class="hint">选中元件后显示参数</p></div>
@@ -74,7 +81,11 @@
         <section id="tab-calc" class="inspector-pane" role="tabpanel" hidden>
           <div id="calc"><p class="hint">选中元件后显示计算过程</p></div>
         </section>
+        <section id="tab-records" class="inspector-pane" role="tabpanel" hidden><div id="records"></div></section>
+        <section id="task-card" class="task-card" aria-live="polite"></section>
       </aside>
+      <button id="mobile-panel-toggle" type="button" aria-controls="inspector">实验面板 ▲</button>
+      <dialog id="shortcut-dialog"><h2>快捷键</h2><p><kbd>?</kbd> 帮助　<kbd>Ctrl/Cmd + Z</kbd> 撤销　<kbd>Ctrl/Cmd + Shift + Z</kbd> 重做</p><p><kbd>Delete</kbd> 删除所选元件　<kbd>Esc</kbd> 取消放置　<kbd>1–4</kbd> 切换面板</p><button id="close-shortcuts">关闭</button></dialog>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

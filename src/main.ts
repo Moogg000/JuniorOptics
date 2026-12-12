@@ -4,9 +4,11 @@ import { defaultParams, elementLabel, localToWorld, worldToLocal } from './engin
 import type { Vec2 } from './engine/vector.js';
 import type { Segment } from './engine/ray.js';
 import { traceScene } from './engine/trace.js';
-import { computeImages, isLens, objectDistance, imageDistance, axialPoint } from './engine/image.js';
+import { computeImages, isLens, objectDistance, imageDistance, axialPoint, lensImageDescription } from './engine/image.js';
 import type { ImageMarker } from './engine/image.js';
-import { encodeScene, decodeScene, nextId } from './engine/scene.js';
+import { encodeScene, decodeScenePayload, nextId } from './engine/scene.js';
+import type { ExperimentRecord } from './engine/scene.js';
+import { PRESETS } from './engine/presets.js';
 import { viewBox, zoomAt, panView, BASE_W, BASE_H } from './engine/view.js';
 import type { ViewState, ViewBox } from './engine/view.js';
 import { createElementNode } from './render/elementViews.js';
@@ -16,6 +18,9 @@ import {
 import { buildToolbox } from './ui/toolbox.js';
 import { renderInspector, renderCalc } from './ui/inspector.js';
 import { renderScreenView } from './ui/screenView.js';
+import { HistoryStack } from './ui/history.js';
+import { computeFImage } from './engine/image.js';
+import { F_SOURCE_EDGES } from './engine/elements.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -46,6 +51,10 @@ const zoomOutBtn = must<HTMLButtonElement>('zoom-out');
 const screenViewSvg = must<SVGSVGElement>('screen-view-svg');
 const screenViewInfo = must<HTMLDivElement>('screen-view-info');
 const toggleLensBtn = must<HTMLButtonElement>('toggle-lens');
+const principalGroup = svgEl('g', { id: 'principal-ray-layer' }) as SVGGElement;
+raysGroup.after(principalGroup);
+const recordsEl = must<HTMLDivElement>('records');
+const taskCardEl = must<HTMLElement>('task-card');
 const inspectorTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.inspector-tab'));
 const inspectorPanes = new Map(
   Array.from(document.querySelectorAll<HTMLElement>('.inspector-pane')).map((pane) => [pane.id.replace('tab-', ''), pane]),
@@ -64,6 +73,11 @@ const pointers = new Map<number, { x: number; y: number }>();
 let gridRaf = 0;
 
 const elements: OpticalElement[] = [];
+let records: ExperimentRecord[] = [];
+let activePreset = 'lens';
+type Snapshot = { scene: string; selectedId: string | null; preset: string };
+const historyStack = new HistoryStack<Snapshot>();
+let restoring = false;
 const nodes = new Map<string, SVGGElement>();
 let selectedId: string | null = null;
 let draggingId: string | null = null;
@@ -141,6 +155,19 @@ function snapToAxis(p: Vec2): { pos: Vec2; snapped: 'axis' | 'origin' | null } {
   if (Math.abs(y) <= SNAP) { y = 0; snapped = 'axis'; }
   if (Math.abs(x) <= SNAP && Math.abs(y) <= SNAP) { x = 0; snapped = 'origin'; }
   return { pos: { x, y }, snapped };
+}
+
+/** 课堂对齐辅助：接近元件中心、焦点或 2F 时显示并吸附。 */
+function snapToOpticalGuide(el: OpticalElement, raw: Vec2): { pos: Vec2; hint: string | null } {
+  if (el.kind === 'screen' || el.kind === 'f-source' || isLens(el.kind)) return { pos: raw, hint: null };
+  const lens = elements.find((candidate) => isLens(candidate.kind));
+  if (!lens) return { pos: raw, hint: null };
+  const local = worldToLocal(lens, raw); const f = Math.abs(lens.params.f ?? 10);
+  const targets = [-2 * f, -f, 0, f, 2 * f];
+  const nearest = targets.reduce((best, x) => Math.abs(local.x - x) < Math.abs(local.x - best) ? x : best, targets[0]);
+  if (Math.abs(local.x - nearest) > 0.45) return { pos: raw, hint: null };
+  const label = nearest === 0 ? '透镜光心' : `${nearest < 0 ? '物方' : '像方'} ${Math.abs(nearest) === f ? 'F' : '2F'}`;
+  return { pos: localToWorld(lens, { x: nearest, y: local.y }), hint: `辅助对齐：${label}` };
 }
 
 /**
@@ -344,12 +371,79 @@ function renderOptics(): void {
   const images = computeImages(elements);
   drawImages(imagesGroup, images);
   drawScreenHits(screenGroup, result.screenHits, elements);
+  drawPrincipalRays();
+  drawFImageOnScreen();
   const sel = findEl(selectedId);
   renderCalc(calcEl, sel ?? null, elements, images, result.screenHits);
   drawOverlay(images, result.segments);
   renderScreenView(screenViewSvg, screenViewInfo, toggleLensBtn, elements);
-  history.replaceState(null, '', `#config=${encodeScene(elements)}`);
+  history.replaceState(null, '', `#config=${encodeScene(elements, records)}`);
+  renderTaskCard();
+  renderRecords();
 }
+
+function drawPrincipalRays(): void {
+  clearGroup(principalGroup);
+  const enabled = (document.getElementById('principal-rays') as HTMLInputElement | null)?.checked;
+  const lens = elements.find((e) => e.kind === 'convex-lens' || e.kind === 'plano-convex');
+  const source = elements.find((e) => e.kind === 'f-source' || e.kind === 'point-source' || e.kind === 'fan-source');
+  if (!enabled || !lens || !source) return;
+  const u = objectDistance(lens, source.position), f = Math.abs(lens.params.f ?? 10), v = imageDistance(f, u);
+  if (u <= 0 || v === null) return;
+  const origin = source.position; const center = lens.position; const image = axialPoint(lens, v);
+  const add = (a: Vec2, b: Vec2) => principalGroup.appendChild(svgEl('line', { x1: String(toPx(a).x), y1: String(toPx(a).y), x2: String(toPx(b).x), y2: String(toPx(b).y), class: 'principal-ray' }));
+  // 平行光线，经像方焦点；过光心；过物方焦点后平行。
+  const hitTop = { x: center.x, y: origin.y + 2 }; add({ x: origin.x, y: hitTop.y }, hitTop); add(hitTop, image);
+  add(origin, center); add(center, image);
+  const focusLeft = axialPoint(lens, -f); add(origin, focusLeft); add(focusLeft, { x: center.x, y: origin.y - 2 }); add({ x: center.x, y: origin.y - 2 }, image);
+}
+
+function drawFImageOnScreen(): void {
+  const screen = elements.find((e) => e.kind === 'screen'); const lens = elements.find((e) => isLens(e.kind)); const data = computeFImage(elements);
+  if (!screen || !lens || !data.visible || !data.real) return;
+  const u = objectDistance(lens, elements.find((e) => e.kind === 'f-source')!.position); const v = imageDistance(lens.params.f ?? 10, u);
+  const screenDistance = worldToLocal(lens, screen.position).x;
+  if (v === null || Math.abs(screenDistance - v) > 1.5) return;
+  const p = toPx(screen.position); const focus = svgEl('circle', { cx: String(p.x), cy: String(p.y), r: String(Math.max(8, Math.abs(screenDistance - v) * 14)), class: 'screen-focus' }); screenGroup.appendChild(focus);
+  const scale = SCALE; const path = F_SOURCE_EDGES.map(([a,b]) => { const A=data.imagePoints[a], B=data.imagePoints[b]; return `M ${(p.x + A.x * scale).toFixed(1)} ${(p.y - A.y * scale).toFixed(1)} L ${(p.x + B.x * scale).toFixed(1)} ${(p.y - B.y * scale).toFixed(1)}`; }).join(' ');
+  screenGroup.appendChild(svgEl('path', { d:path, class:'screen-f-image' }));
+  snapHintEl.textContent = '最清晰：光屏位于理论像面';
+}
+
+function saveHistory(): void {
+  if (restoring) return;
+  const now = { scene: encodeScene(elements, records), selectedId, preset: activePreset };
+  historyStack.push(now);
+}
+function replaceWithPayload(code: string, preset = activePreset, selection: string | null = null): void {
+  const data = decodeScenePayload(`#config=${code}`); if (!data) return;
+  restoring = true; elements.length = 0; nodes.forEach((n) => n.remove()); nodes.clear();
+  for (const d of data.elements) elements.push({ id: nextId(), kind: d.kind, position: { x: d.pos[0], y: d.pos[1] }, rotation: d.rot, params: { ...defaultParams(d.kind), ...d.params } });
+  records = data.records ?? []; activePreset = preset; selectedId = selection; restoring = false; syncAll();
+}
+function currentSnapshot(): Snapshot { return { scene: encodeScene(elements, records), selectedId, preset: activePreset }; }
+function undo(): void { const prev = historyStack.undo(currentSnapshot()); if (prev) replaceWithPayload(prev.scene, prev.preset, prev.selectedId); }
+function redo(): void { const next = historyStack.redo(currentSnapshot()); if (next) replaceWithPayload(next.scene, next.preset, next.selectedId); }
+function renderTaskCard(): void {
+  const preset = PRESETS.find((p) => p.id === activePreset) ?? PRESETS[4];
+  const lens = elements.find((e) => isLens(e.kind)); const src = elements.find((e) => e.kind === 'f-source'); const screen = elements.find((e) => e.kind === 'screen');
+  const screenDistance = lens && screen ? worldToLocal(lens, screen.position).x : 0;
+  const done = preset.id === 'lens' && lens && src && screen && Math.abs(objectDistance(lens, src.position) - 2 * Math.abs(lens.params.f ?? 10)) < 0.6 && Math.abs(screenDistance - 2 * Math.abs(lens.params.f ?? 10)) < 0.6;
+  taskCardEl.innerHTML = `<strong>${preset.title}</strong><div>${preset.goal}</div><div class="hint">提示：${preset.hint}</div>${done ? '<div class="task-done">✓ 已完成：u = v = 2f，得到倒立等大的清晰实像。</div><button id="task-restart">重新开始</button>' : ''}`;
+  taskCardEl.querySelector('#task-restart')?.addEventListener('click', () => loadPreset(preset.id));
+}
+function renderRecords(): void {
+  const rows = records.map((r) => `<div class="record"><button data-del="${r.id}">删除</button><b>u=${r.u.toFixed(1)} cm，v=${r.v === null ? '—' : r.v.toFixed(1) + ' cm'}</b><br>${r.description}；${r.receivable ? '可承接' : '不可承接'}<input data-note="${r.id}" value="${r.observation.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" placeholder="补充观察结论"></div>`).join('');
+  recordsEl.innerHTML = `<div class="records-actions"><button id="add-record">记录当前</button><button id="export-csv">导出 CSV</button><button id="print-report">打印报告</button></div>${rows || '<p class="hint">尚无记录。选择凸透镜场景后可记录物距、像距和性质。</p>'}`;
+  recordsEl.querySelector('#add-record')?.addEventListener('click', addRecord);
+  recordsEl.querySelector('#export-csv')?.addEventListener('click', exportCsv);
+  recordsEl.querySelector('#print-report')?.addEventListener('click', () => window.print());
+  recordsEl.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((b) => b.addEventListener('click', () => { saveHistory(); records = records.filter((r) => r.id !== b.dataset.del); refreshOptics(); }));
+  recordsEl.querySelectorAll<HTMLInputElement>('[data-note]').forEach((input) => input.addEventListener('change', () => { const r = records.find((x) => x.id === input.dataset.note); if (r) { saveHistory(); r.observation = input.value; refreshOptics(); } }));
+}
+function addRecord(): void { const lens = elements.find((e) => isLens(e.kind)); const src = elements.find((e) => e.kind === 'f-source' || e.kind === 'point-source' || e.kind === 'fan-source'); if (!lens || !src) return; saveHistory(); const u = objectDistance(lens, src.position); const v = imageDistance(lens.params.f ?? 10, u); records.push({ id: `r-${Date.now()}`, u, v, description: lensImageDescription(lens.params.f ?? 10, u), receivable: !!v && v > 0, observation: '' }); renderRecords(); refreshOptics(); }
+function exportCsv(): void { const header = '物距u(cm),像距v(cm),像的性质,可在光屏承接,观察结论'; const csv = '\ufeff' + [header, ...records.map((r) => [r.u, r.v ?? '', r.description, r.receivable ? '是' : '否', r.observation].map((x) => `"${String(x).replace(/"/g, '""')}"`).join(','))].join('\r\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = '凸透镜实验记录.csv'; a.click(); URL.revokeObjectURL(a.href); }
+function loadPreset(id: string): void { const preset = PRESETS.find((p) => p.id === id); if (!preset) return; saveHistory(); elements.length = 0; nodes.forEach((n) => n.remove()); nodes.clear(); records = []; activePreset = id; for (const p of preset.elements) addElement(p.kind, { x: p.x, y: p.y }, 0, { ...defaultParams(p.kind), ...p.params }); select(null); syncAll(); }
 
 function refreshInspector(): void {
   const sel = findEl(selectedId);
@@ -396,6 +490,7 @@ function select(id: string | null): void {
 }
 
 function addElement(kind: ElementKind, pos?: Vec2, rotDeg?: number, params?: Record<string, number>): OpticalElement {
+  saveHistory();
   const el: OpticalElement = {
     id: nextId(), kind,
     position: pos ?? { x: 0, y: 0 },
@@ -410,6 +505,7 @@ function addElement(kind: ElementKind, pos?: Vec2, rotDeg?: number, params?: Rec
 }
 
 function removeElement(id: string): void {
+  saveHistory();
   const i = elements.findIndex((e) => e.id === id);
   if (i >= 0) elements.splice(i, 1);
   const node = nodes.get(id);
@@ -422,6 +518,7 @@ function removeElement(id: string): void {
 function toggleLensType(): void {
   const lens = elements.find((e) => isLens(e.kind));
   if (!lens) return;
+  saveHistory();
   const absF = Math.abs(lens.params.f ?? 10);
   if ((lens.params.f ?? 10) > 0) {
     lens.kind = 'concave-lens';
@@ -574,11 +671,12 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
   if (!el) return;
   const raw = { x: cm.x + dragOffset.x, y: cm.y + dragOffset.y };
   const fSnap = snapFImageDistance(el, raw);
-  const { pos, snapped } = snapToAxis(fSnap.pos);
+  const guideSnap = fSnap.hint ? { pos: fSnap.pos, hint: fSnap.hint } : snapToOpticalGuide(el, fSnap.pos);
+  const { pos, snapped } = snapToAxis(guideSnap.pos);
   el.position = pos;
   updateNodeTransform(el);
   axisLine.classList.toggle('active', snapped !== null);
-  snapHintEl.textContent = fSnap.hint ?? (snapped === 'origin' ? '已吸附到原点' : snapped === 'axis' ? '已吸附到主光轴' : '');
+  snapHintEl.textContent = guideSnap.hint ?? (snapped === 'origin' ? '已吸附到原点' : snapped === 'axis' ? '已吸附到主光轴' : '');
   refreshOptics();
 });
 
@@ -599,6 +697,9 @@ window.addEventListener('pointerup', endPointer);
 window.addEventListener('pointercancel', endPointer);
 
 window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+  if (e.key === '?' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { must<HTMLDialogElement>('shortcut-dialog').showModal(); return; }
+  if (e.key >= '1' && e.key <= '4' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) { selectInspectorTab(['params', 'image', 'calc', 'records'][Number(e.key) - 1]); return; }
   if (e.code === 'Space') {
     const tag = (e.target as HTMLElement)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
@@ -621,6 +722,9 @@ window.addEventListener('keyup', (e) => {
 buildToolbox(must<HTMLDivElement>('tool-list'), (kind) => {
   setPlacing(placing === kind ? null : kind);
 });
+const presetList = must<HTMLDivElement>('preset-list');
+presetList.innerHTML = PRESETS.map((p) => `<button type="button" data-preset="${p.id}" title="${p.goal}">${p.title}</button>`).join('');
+presetList.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((button) => button.addEventListener('click', () => loadPreset(button.dataset.preset ?? 'free')));
 inspectorTabs.forEach((tab) => tab.addEventListener('click', () => selectInspectorTab(tab.dataset.tab ?? 'params')));
 drawGrid(gridGroup);
 zoomInBtn.addEventListener('click', () => zoomBy(1.25));
@@ -630,6 +734,12 @@ zoomLabel.addEventListener('click', () => {
   applyView();
 });
 toggleLensBtn.addEventListener('click', toggleLensType);
+must<HTMLButtonElement>('undo').addEventListener('click', undo);
+must<HTMLButtonElement>('redo').addEventListener('click', redo);
+must<HTMLButtonElement>('projection').addEventListener('click', () => document.body.classList.toggle('projection'));
+must<HTMLButtonElement>('contrast').addEventListener('click', () => document.body.classList.toggle('high-contrast'));
+must<HTMLButtonElement>('mobile-panel-toggle').addEventListener('click', () => document.body.classList.toggle('panel-open'));
+must<HTMLButtonElement>('close-shortcuts').addEventListener('click', () => must<HTMLDialogElement>('shortcut-dialog').close());
 document.getElementById('copy-link')?.addEventListener('click', async () => {
   const url = location.href;
   try {
@@ -642,6 +752,8 @@ document.getElementById('copy-link')?.addEventListener('click', async () => {
 });
 
 document.getElementById('clear-all')?.addEventListener('click', () => {
+  if (elements.length && !window.confirm('确定清空当前工作台吗？')) return;
+  saveHistory();
   elements.length = 0;
   nodes.forEach((n) => n.remove());
   nodes.clear();
@@ -651,9 +763,10 @@ document.getElementById('clear-all')?.addEventListener('click', () => {
 });
 
 function loadInitial(): void {
-  const data = decodeScene(location.hash);
-  if (data && data.length > 0) {
-    for (const d of data) {
+  const data = decodeScenePayload(location.hash);
+  if (data && data.elements.length > 0) {
+    records = data.records ?? [];
+    for (const d of data.elements) {
       elements.push({
         id: nextId(), kind: d.kind,
         position: { x: d.pos[0], y: d.pos[1] },

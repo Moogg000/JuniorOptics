@@ -6,7 +6,7 @@ export const TOOL_ORDER: ElementKind[] = [
   'convex-lens', 'concave-lens', 'plano-convex', 'plano-concave',
   'plane-mirror', 'concave-mirror', 'convex-mirror',
   'glass-block', 'prism',
-  'point-source', 'fan-source', 'parallel-source', 'screen',
+  'point-source', 'fan-source', 'parallel-source', 'f-source', 'screen',
 ];
 
 export function buildToolbox(container: HTMLElement, onAdd: (kind: ElementKind) => void): void {

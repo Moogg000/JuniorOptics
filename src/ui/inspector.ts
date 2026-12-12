@@ -11,7 +11,7 @@ import {
 } from '../engine/image.js';
 
 function paramMeta(kind: ElementKind): Record<string, ParamMeta> {
-  if (kind === 'point-source' || kind === 'fan-source' || kind === 'parallel-source') return SOURCE_DEFS[kind].params;
+  if (kind === 'point-source' || kind === 'fan-source' || kind === 'parallel-source' || kind === 'f-source') return SOURCE_DEFS[kind].params;
   return ELEMENT_DEFS[kind].params;
 }
 
@@ -97,10 +97,10 @@ function fmt(n: number): string {
 export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], images: ImageMarker[], screenHits?: Map<string, Vec2[]>): string {
   const p = el.params;
   // 点光源与扇形光源都从一点发光，成像计算一视同仁（与 computeImages 保持一致）
-  const pointSource = elements.find((e) => e.kind === 'point-source' || e.kind === 'fan-source');
+  const pointSource = elements.find((e) => e.kind === 'point-source' || e.kind === 'fan-source' || e.kind === 'f-source');
   const parallel = elements.find((e) => e.kind === 'parallel-source');
   const marker = images.find((m) => m.elementId === el.id);
-  const sources = elements.filter((e) => e.kind === 'point-source' || e.kind === 'fan-source' || e.kind === 'parallel-source');
+  const sources = elements.filter((e) => e.kind === 'point-source' || e.kind === 'fan-source' || e.kind === 'parallel-source' || e.kind === 'f-source');
 
   if (isLens(el.kind)) {
     const f = p.f ?? 10;
@@ -203,6 +203,13 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
     const w = p.wavelength ?? 0;
     return `<div>波长：${w > 0 ? `${fmt(w)} nm（单色光）` : '白光'}</div>
       <div>光线数：${fmt(p.rays ?? 7)}，间距 ${fmt(p.spacing ?? 1.5)} cm</div>`;
+  }
+
+  if (el.kind === 'f-source') {
+    const w = p.wavelength ?? 0;
+    return `<div>F 光源：从 5 个关键顶点各发 1 条光线，用于研究像的方向和大小。</div>
+      <div>波长：${w > 0 ? `${fmt(w)} nm（单色光）` : '默认绿色 (550 nm)'}</div>
+      <div>高度：${fmt(p.height ?? 4)} cm</div>`;
   }
 
   if (el.kind === 'screen') {

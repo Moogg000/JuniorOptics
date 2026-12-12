@@ -1,5 +1,6 @@
 /** 元件的 SVG 图形（局部坐标，需外层再套 translate/rotate） */
 import type { OpticalElement } from '../engine/elements.js';
+import { F_SOURCE_POINTS } from '../engine/elements.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -176,6 +177,25 @@ export function createElementNode(el: OpticalElement, s: number): SVGGElement {
         x1: `${-Math.sin(el.rotation) * 1.2 * s}`, y1: `${Math.cos(el.rotation) * 1.2 * s}`,
         x2: `${Math.sin(el.rotation) * 1.2 * s}`, y2: `${-Math.cos(el.rotation) * 1.2 * s}`,
       }));
+      break;
+    }
+    case 'f-source': {
+      const h = p.height ?? 4;
+      const fs = h / 4;
+      const pts = F_SOURCE_POINTS.map((pt) => ({
+        x: pt.x * fs * s,
+        y: -pt.y * fs * s,
+      }));
+      // F 轮廓：竖笔 + 上横笔 + 中横笔（SVG y 向下，所以取负）
+      const d = `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`
+        + ` L ${pts[1].x.toFixed(2)} ${pts[1].y.toFixed(2)}`
+        + ` L ${pts[2].x.toFixed(2)} ${pts[2].y.toFixed(2)}`
+        + ` M ${pts[3].x.toFixed(2)} ${pts[3].y.toFixed(2)}`
+        + ` L ${pts[4].x.toFixed(2)} ${pts[4].y.toFixed(2)}`;
+      g.appendChild(node('path', { class: 'body f-source-shape', d, fill: 'none' }));
+      for (const pt of pts) {
+        g.appendChild(node('circle', { class: 'f-source-dot', cx: pt.x.toFixed(2), cy: pt.y.toFixed(2), r: '2.2' }));
+      }
       break;
     }
   }

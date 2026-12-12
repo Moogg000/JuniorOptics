@@ -206,6 +206,58 @@ button.danger:hover { background: var(--accent); color: #fff; }
 
 .empty-hint { font-size: 14px; fill: var(--muted); text-anchor: middle; }
 
+/* F 光源 */
+.element .f-source-shape {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.element.selected .f-source-shape { stroke: var(--accent); stroke-width: 3; }
+.element .f-source-dot {
+  fill: #fff;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+/* 屏上成像面板 */
+#screen-view-panel {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  margin-bottom: 8px;
+  background: #faf7f0;
+}
+#screen-view-svg { display: block; }
+.sv-axis { stroke: var(--line); stroke-width: 1; stroke-dasharray: 4 3; }
+.sv-f { stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.sv-f.sv-real { stroke: var(--accent-2); }
+.sv-f.sv-virtual { stroke: var(--accent-2); stroke-dasharray: 6 4; opacity: 0.7; }
+.sv-dot.sv-real { fill: var(--accent-2); }
+.sv-dot.sv-virtual { fill: none; stroke: var(--accent-2); stroke-width: 1; }
+#screen-view-info {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.sv-desc { font-weight: 600; color: var(--accent-2); }
+.sv-mag { color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
+#toggle-lens {
+  margin-top: 8px;
+  width: 100%;
+  padding: 6px;
+  border: 1px solid var(--accent-2);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--accent-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+#toggle-lens:hover:not(:disabled) { background: var(--accent-2); color: #fff; }
+#toggle-lens:disabled { opacity: 0.4; cursor: default; }
+
 /* 缩放控件 */
 #stage { position: relative; }
 #workbench.space { cursor: grab; }

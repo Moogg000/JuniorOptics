@@ -1,0 +1,108 @@
+/** 屏上成像预览：F 光源经透镜后的像（教学演示，非物理精确渲染） */
+import type { OpticalElement, ElementKind } from '../engine/elements.js';
+import { F_SOURCE_EDGES } from '../engine/elements.js';
+import { computeFImage } from '../engine/image.js';
+import type { FImageResult } from '../engine/image.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+
+function isLensKind(kind: ElementKind): boolean {
+  return kind === 'convex-lens' || kind === 'concave-lens'
+    || kind === 'plano-convex' || kind === 'plano-concave';
+}
+
+function svgNode(tag: string, attrs: Record<string, string>): SVGElement {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  return n;
+}
+
+const PANEL_W = 220;
+const PANEL_H = 150;
+const PADDING = 18;
+
+export function renderScreenView(
+  svg: SVGSVGElement,
+  infoEl: HTMLElement,
+  toggleBtn: HTMLButtonElement,
+  elements: OpticalElement[],
+): void {
+  const data: FImageResult = computeFImage(elements);
+
+  if (!data.visible) {
+    svg.style.display = 'none';
+    const hasF = elements.some((e) => e.kind === 'f-source');
+    const hasLens = elements.some((e) => isLensKind(e.kind));
+    infoEl.innerHTML = !hasF && !hasLens
+      ? '<p class="hint">添加 F 光源和透镜后显示屏上成像。</p>'
+      : !hasF ? '<p class="hint">添加 F 光源后显示成像预览。</p>'
+      : '<p class="hint">添加透镜后显示成像预览。</p>';
+    toggleBtn.disabled = !hasLens;
+    toggleBtn.textContent = '切换凸/凹透镜';
+    return;
+  }
+
+  svg.style.display = '';
+
+  // 计算像点包围盒，缩放适配面板
+  let maxY = 0, maxX = 0;
+  for (const pt of data.imagePoints) {
+    maxY = Math.max(maxY, Math.abs(pt.y));
+    maxX = Math.max(maxX, Math.abs(pt.x));
+  }
+  const halfH = PANEL_H / 2 - PADDING;
+  const halfW = PANEL_W / 2 - PADDING;
+  const fit = Math.min(
+    maxY > 0.01 ? halfH / maxY : 10,
+    maxX > 0.01 ? halfW / maxX : 10,
+    6,
+  );
+
+  const cx = PANEL_W / 2;
+  const cy = PANEL_H / 2;
+  const px = data.imagePoints.map((pt) => ({
+    x: cx + pt.x * fit,
+    y: cy - pt.y * fit,
+  }));
+
+  // 清空并重绘
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  svg.appendChild(svgNode('line', {
+    x1: '8', y1: String(cy), x2: String(PANEL_W - 8), y2: String(cy),
+    class: 'sv-axis',
+  }));
+
+  // F 轮廓
+  let d = '';
+  for (const [a, b] of F_SOURCE_EDGES) {
+    d += `M ${px[a].x.toFixed(1)} ${px[a].y.toFixed(1)} L ${px[b].x.toFixed(1)} ${px[b].y.toFixed(1)} `;
+  }
+  svg.appendChild(svgNode('path', {
+    d, fill: 'none',
+    class: `sv-f ${data.real ? 'sv-real' : 'sv-virtual'}`,
+  }));
+
+  // 像点标记
+  for (const pt of px) {
+    svg.appendChild(svgNode('circle', {
+      cx: pt.x.toFixed(1), cy: pt.y.toFixed(1), r: '2',
+      class: `sv-dot ${data.real ? 'sv-real' : 'sv-virtual'}`,
+    }));
+  }
+
+  // 信息文字
+  const m = data.magnification;
+  const sizeText = m > 1.02 ? '放大' : m < 0.98 ? '缩小' : '等大';
+  const dirText = data.inverted ? '倒立' : '正立';
+  const typeText = data.real ? '实像' : '虚像';
+  infoEl.innerHTML =
+    `<span class="sv-desc">${dirText}、${sizeText}的${typeText}</span>` +
+    `<span class="sv-mag">m = ${m.toFixed(2)}×</span>`;
+
+  // 切换按钮
+  toggleBtn.disabled = false;
+  const lens = elements.find((e) => isLensKind(e.kind))!;
+  const lensKind = lens.kind;
+  const isConvex = lensKind === 'convex-lens' || lensKind === 'plano-convex';
+  toggleBtn.textContent = isConvex ? '切换为凹透镜' : '切换为凸透镜';
+}

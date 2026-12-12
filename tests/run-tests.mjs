@@ -22,6 +22,7 @@ const {
   refractiveIndex, reflect, refract,
   decodeScene, encodeScene, sanitizeSceneData,
   viewBox, zoomAt, panView, clampScale, MIN_SCALE, MAX_SCALE,
+  F_SOURCE_POINTS, F_SOURCE_EDGES, computeFImage, defaultParams,
 } = engine;
 
 let pass = 0, fail = 0;
@@ -150,6 +151,51 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
   ok(clampScale(0.01) === MIN_SCALE, 'clamp to min');
   ok(clampScale(100) === MAX_SCALE, 'clamp to max');
   ok(clampScale(NaN) === 1, 'clamp invalid falls back to 1');
+}
+
+// 13. F 光源：形状定义、发光、成像计算
+{
+  ok(F_SOURCE_POINTS.length === 5, 'F source has 5 key points');
+  ok(F_SOURCE_EDGES.every(([a, b]) => a >= 0 && a < 5 && b >= 0 && b < 5), 'F edges use valid indices');
+
+  const fs = {
+    id: 'fs', kind: 'f-source', position: { x: -20, y: 0 },
+    rotation: 0, params: { wavelength: 0, height: 4 },
+  };
+  const rays = emitRays(fs);
+  ok(rays.length === 5, 'f-source emits 5 rays');
+  ok(rays.every((r) => r.origin.x >= -20 && r.origin.x <= -17), 'f-source rays near source x');
+  ok(rays.every((r) => r.wavelength === 550), 'f-source white defaults to 550 nm');
+
+  const lens = {
+    id: 'l', kind: 'convex-lens', position: { x: 0, y: 0 },
+    rotation: 0, params: { f: 10, D: 12, n: 1.5 },
+  };
+
+  // u = 20, f = 10 → v = 20, m = -1（等大倒立实像）
+  const img1 = computeFImage([fs, lens]);
+  ok(img1.visible && img1.real, 'u=2f real image');
+  ok(close(img1.magnification, 1), 'u=2f same size');
+  ok(img1.inverted, 'u=2f inverted');
+  ok(close(img1.imagePoints[0].y, 2) && close(img1.imagePoints[1].y, -2), 'u=2f P0/P1 swapped');
+
+  // u = 15, f = 10 → v = 30, m = -2（放大倒立实像）
+  const fs15 = { ...fs, position: { x: -15, y: 0 } };
+  const img2 = computeFImage([fs15, lens]);
+  ok(close(img2.magnification, 2) && img2.inverted, 'u=1.5f enlarged inverted');
+
+  // u = 5, f = 10 → v = -10, m = 2（正立放大虚像）
+  const fs5 = { ...fs, position: { x: -5, y: 0 } };
+  const img3 = computeFImage([fs5, lens]);
+  ok(!img3.real && img3.inverted === false, 'u<f virtual upright');
+  ok(close(img3.magnification, 2), 'u<f magnified');
+
+  // 缺少透镜或光源 → 不可见
+  ok(!computeFImage([fs]).visible, 'no lens → invisible');
+  ok(!computeFImage([lens]).visible, 'no f-source → invisible');
+
+  const defs = defaultParams('f-source');
+  ok(defs.height === 4 && defs.wavelength === 0, 'f-source default params');
 }
 
 console.log(`\n引擎测试：${pass} 通过, ${fail} 失败`);

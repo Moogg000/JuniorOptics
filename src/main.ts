@@ -15,6 +15,7 @@ import {
 } from './render/sceneRenderer.js';
 import { buildToolbox } from './ui/toolbox.js';
 import { renderInspector, renderCalc } from './ui/inspector.js';
+import { renderScreenView } from './ui/screenView.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -42,6 +43,9 @@ const gridGroup = must<SVGGElement>('grid');
 const zoomLabel = must<HTMLButtonElement>('zoom-reset');
 const zoomInBtn = must<HTMLButtonElement>('zoom-in');
 const zoomOutBtn = must<HTMLButtonElement>('zoom-out');
+const screenViewSvg = must<SVGSVGElement>('screen-view-svg');
+const screenViewInfo = must<HTMLDivElement>('screen-view-info');
+const toggleLensBtn = must<HTMLButtonElement>('toggle-lens');
 
 const SNAP = 1.5; // cm（吸附手感更大）
 
@@ -241,7 +245,7 @@ function drawOverlay(images: ImageMarker[], segments: Segment[]): void {
       overlayGroup.appendChild(text(q.x + 4, q.y - 4, label, 'focus-label'));
     }
     // 物距 u / 像距 v
-    const src = elements.find((e) => e.kind === 'point-source' || e.kind === 'fan-source');
+    const src = elements.find((e) => e.kind === 'point-source' || e.kind === 'fan-source' || e.kind === 'f-source');
     if (src) {
       const u = objectDistance(sel, src.position);
       if (u > 1e-6) {
@@ -284,6 +288,7 @@ function renderOptics(): void {
   const sel = findEl(selectedId);
   renderCalc(calcEl, sel ?? null, elements, images, result.screenHits);
   drawOverlay(images, result.segments);
+  renderScreenView(screenViewSvg, screenViewInfo, toggleLensBtn, elements);
   history.replaceState(null, '', `#config=${encodeScene(elements)}`);
 }
 
@@ -339,6 +344,22 @@ function removeElement(id: string): void {
   if (node) { node.remove(); nodes.delete(id); }
   if (selectedId === id) selectedId = null;
   syncAll();
+}
+
+/** 切换场景中第一个透镜的凸/凹类型 */
+function toggleLensType(): void {
+  const lens = elements.find((e) => isLens(e.kind));
+  if (!lens) return;
+  const absF = Math.abs(lens.params.f ?? 10);
+  if ((lens.params.f ?? 10) > 0) {
+    lens.kind = 'concave-lens';
+    lens.params.f = -absF;
+  } else {
+    lens.kind = 'convex-lens';
+    lens.params.f = absF;
+  }
+  rebuildNode(lens);
+  refreshOptics();
 }
 
 /* ---------- 放置模式 ---------- */
@@ -534,6 +555,7 @@ zoomLabel.addEventListener('click', () => {
   Object.assign(view, { scale: 1, cx: BASE_W / 2, cy: BASE_H / 2 });
   applyView();
 });
+toggleLensBtn.addEventListener('click', toggleLensType);
 document.getElementById('copy-link')?.addEventListener('click', async () => {
   const url = location.href;
   try {

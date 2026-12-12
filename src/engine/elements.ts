@@ -9,7 +9,7 @@ export type LensKind = 'convex-lens' | 'concave-lens' | 'plano-convex' | 'plano-
 export type MirrorKind = 'plane-mirror' | 'concave-mirror' | 'convex-mirror';
 export type ElementKind =
   | LensKind | MirrorKind | 'glass-block' | 'prism'
-  | 'point-source' | 'fan-source' | 'parallel-source' | 'screen';
+  | 'point-source' | 'fan-source' | 'parallel-source' | 'f-source' | 'screen';
 
 export type ElementParams = Record<string, number>;
 
@@ -36,6 +36,23 @@ export interface PropagationResult {
   /** 命中的光屏点（用于实像高亮） */
   screenHits?: Vec2[];
 }
+
+/* ---------- F 光源形状 ---------- */
+/** F 形状的 5 个关键顶点（局部坐标，cm，y 向上，原点在 F 中心） */
+export const F_SOURCE_POINTS: Vec2[] = [
+  { x: 0, y: -2 },     // P0: 竖笔底端
+  { x: 0, y: 2 },      // P1: 竖笔顶端
+  { x: 2.4, y: 2 },    // P2: 上横笔右端
+  { x: 0, y: 0.67 },   // P3: 中横笔起点
+  { x: 1.6, y: 0.67 }, // P4: 中横笔右端
+];
+
+/** F 形状的连线（索引对，指向 F_SOURCE_POINTS） */
+export const F_SOURCE_EDGES: Array<[number, number]> = [
+  [0, 1], // 竖笔
+  [1, 2], // 上横笔
+  [3, 4], // 中横笔
+];
 
 /* ---------- 坐标转换 ---------- */
 export const worldToLocal = (el: OpticalElement, p: Vec2): Vec2 =>
@@ -459,6 +476,19 @@ export function emitRays(el: OpticalElement): Ray[] {
     return rays;
   }
 
+  if (el.kind === 'f-source') {
+    // F 光源：从 5 个关键顶点各发 1 条平行光，透镜后会聚成 F 的像
+    const h = p.height ?? 4;
+    const fs = h / 4; // F_SOURCE_POINTS 按 h=4 定义
+    const dir = { x: Math.cos(el.rotation), y: Math.sin(el.rotation) };
+    const w = p.wavelength && p.wavelength > 0 ? p.wavelength : 550;
+    for (const pt of F_SOURCE_POINTS) {
+      const origin = add(el.position, rotate({ x: pt.x * fs, y: pt.y * fs }, el.rotation));
+      rays.push({ origin, dir, wavelength: w, intensity: 1, depth: 0 });
+    }
+    return rays;
+  }
+
   return rays;
 }
 
@@ -470,7 +500,7 @@ export interface ElementDef {
   params: Record<string, ParamMeta>;
 }
 
-export const ELEMENT_DEFS: Record<Exclude<ElementKind, 'point-source' | 'fan-source' | 'parallel-source'>, ElementDef> = {
+export const ELEMENT_DEFS: Record<Exclude<ElementKind, 'point-source' | 'fan-source' | 'parallel-source' | 'f-source'>, ElementDef> = {
   'convex-lens': {
     label: '凸透镜', defaults: { f: 10, D: 6, n: 1.5 },
     params: { f: { label: '焦距 f (cm)', min: 2, max: 30, step: 0.5 }, D: { label: '口径 D (cm)', min: 2, max: 12, step: 0.5 } },
@@ -517,7 +547,7 @@ export const ELEMENT_DEFS: Record<Exclude<ElementKind, 'point-source' | 'fan-sou
   },
 };
 
-export const SOURCE_DEFS: Record<'point-source' | 'fan-source' | 'parallel-source', ElementDef> = {
+export const SOURCE_DEFS: Record<'point-source' | 'fan-source' | 'parallel-source' | 'f-source', ElementDef> = {
   'point-source': {
     label: '点光源', defaults: { wavelength: 0 },
     params: {
@@ -541,16 +571,24 @@ export const SOURCE_DEFS: Record<'point-source' | 'fan-source' | 'parallel-sourc
       angle: { label: '角度 (°)', min: -180, max: 180, step: 1 },
     },
   },
+  'f-source': {
+    label: 'F 光源',
+    defaults: { wavelength: 0, height: 4 },
+    params: {
+      wavelength: { label: '波长 (nm，0=白光)', min: 0, max: 700, step: 10 },
+      height: { label: '高度 (cm)', min: 2, max: 8, step: 0.5 },
+    },
+  },
 };
 
 export function defaultParams(kind: ElementKind): ElementParams {
-  if (kind === 'point-source' || kind === 'fan-source' || kind === 'parallel-source') {
+  if (kind === 'point-source' || kind === 'fan-source' || kind === 'parallel-source' || kind === 'f-source') {
     return { ...SOURCE_DEFS[kind].defaults };
   }
   return { ...ELEMENT_DEFS[kind].defaults };
 }
 
 export function elementLabel(kind: ElementKind): string {
-  if (kind === 'point-source' || kind === 'fan-source' || kind === 'parallel-source') return SOURCE_DEFS[kind].label;
+  if (kind === 'point-source' || kind === 'fan-source' || kind === 'parallel-source' || kind === 'f-source') return SOURCE_DEFS[kind].label;
   return ELEMENT_DEFS[kind].label;
 }

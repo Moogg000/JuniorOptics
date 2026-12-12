@@ -35,6 +35,8 @@ export function drawGrid(
   const cx0 = Math.ceil((x0 - CX) / SCALE);
   const cx1 = Math.floor((x1 - CX) / SCALE);
   for (let cm = cx0; cm <= cx1; cm++) {
+    // 不绘制 x=0 的纵轴（y 轴）；水平主光轴由 #main-axis 单独绘制。
+    if (cm === 0) continue;
     const x = CX + cm * SCALE;
     const major = cm % 5 === 0;
     g.appendChild(node('line', {
@@ -57,13 +59,6 @@ export function drawGrid(
     if (cm === 0 || cm % 5 !== 0) continue;
     const x = CX + cm * SCALE;
     const t = node('text', { x: String(x + 2), y: String(CY + 12), class: 'axis-tick' }) as SVGTextElement;
-    t.textContent = String(cm);
-    g.appendChild(t);
-  }
-  for (let cm = cy0; cm <= cy1; cm++) {
-    if (cm === 0 || cm % 5 !== 0) continue;
-    const y = CY - cm * SCALE;
-    const t = node('text', { x: String(CX + 4), y: String(y + 10), class: 'axis-tick' }) as SVGTextElement;
     t.textContent = String(cm);
     g.appendChild(t);
   }

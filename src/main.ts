@@ -1,30 +1,31 @@
 /** 几何光学实验室 · 主入口 */
 import type { ElementKind, OpticalElement } from './engine/elements.js';
 import { defaultParams } from './engine/elements.js';
+import type { Vec2 } from './engine/vector.js';
 import { traceScene } from './engine/trace.js';
 import { computeImages } from './engine/image.js';
 import type { ImageMarker } from './engine/image.js';
 import { encodeScene, decodeScene, nextId } from './engine/scene.js';
 import { createElementNode } from './render/elementViews.js';
 import {
-  SCALE, toPx, drawGrid, drawSegments, drawImages, drawScreenHits,
+  SCALE, toPx, drawGrid, drawSegments, drawImages, drawScreenHits, clearGroup,
 } from './render/sceneRenderer.js';
-import type { SceneElementData } from './engine/scene.js';
 import { buildToolbox } from './ui/toolbox.js';
 import { renderInspector, renderCalc } from './ui/inspector.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+const svg = document.getElementById('workbench') as SVGSVGElement;
 const elementsGroup = document.getElementById('elements') as SVGGElement;
 const raysGroup = document.getElementById('rays') as SVGGElement;
 const imagesGroup = document.getElementById('images') as SVGGElement;
 const screenGroup = document.getElementById('screen-hits') as SVGGElement;
+const ghostGroup = document.getElementById('ghost') as SVGGElement;
 const paramsEl = document.getElementById('params') as HTMLDivElement;
 const calcEl = document.getElementById('calc') as HTMLDivElement;
 const coordEl = document.getElementById('coord') as HTMLSpanElement;
 const snapHintEl = document.getElementById('snap-hint') as HTMLSpanElement;
 const axisLine = document.getElementById('main-axis') as SVGLineElement;
-const svg = document.getElementById('workbench') as SVGSVGElement;
 
 const SNAP = 0.5; // cm
 
@@ -34,15 +35,18 @@ let selectedId: string | null = null;
 let draggingId: string | null = null;
 const dragOffset = { x: 0, y: 0 };
 
+/** 放置模式：选中的工具 + 已确定的位置（未确定时为 null） */
+let placing: { kind: ElementKind; pos: Vec2 | null } | null = null;
+
 /* ---------- 坐标 ---------- */
-function eventToCm(e: PointerEvent): { x: number; y: number } {
+function eventToCm(e: PointerEvent): Vec2 {
   const ctm = svg.getScreenCTM();
   if (!ctm) return { x: 0, y: 0 };
   const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
   return { x: (p.x - 400) / SCALE, y: (300 - p.y) / SCALE };
 }
 
-function snapToAxis(p: { x: number; y: number }): { pos: { x: number; y: number }; snapped: 'axis' | 'origin' | null } {
+function snapToAxis(p: Vec2): { pos: Vec2; snapped: 'axis' | 'origin' | null } {
   let { x, y } = p;
   let snapped: 'axis' | 'origin' | null = null;
   if (Math.abs(y) <= SNAP) { y = 0; snapped = 'axis'; }
@@ -134,7 +138,7 @@ function select(id: string | null): void {
   refreshOptics();
 }
 
-function addElement(kind: ElementKind, pos?: { x: number; y: number }, rotDeg?: number, params?: Record<string, number>): OpticalElement {
+function addElement(kind: ElementKind, pos?: Vec2, rotDeg?: number, params?: Record<string, number>): OpticalElement {
   const el: OpticalElement = {
     id: nextId(),
     kind,
@@ -158,8 +162,69 @@ function removeElement(id: string): void {
   syncAll();
 }
 
+/* ---------- 放置模式 ---------- */
+function updateToolboxHighlight(): void {
+  document.querySelectorAll('#tool-list li').forEach((li) => {
+    li.classList.toggle('active', placing?.kind === (li as HTMLElement).dataset.tool);
+  });
+}
+
+function setPlacing(kind: ElementKind | null): void {
+  placing = kind ? { kind, pos: null } : null;
+  clearGroup(ghostGroup);
+  updateToolboxHighlight();
+  snapHintEl.textContent = kind ? '放置模式：点击画布确定位置（Esc 取消）' : '';
+}
+
+function drawGhost(cm: Vec2 | null): void {
+  clearGroup(ghostGroup);
+  if (!placing) return;
+  const pos = placing.pos ?? cm;
+  if (!pos) return;
+  let rot = 0;
+  if (placing.pos && cm && (Math.abs(cm.x - placing.pos.x) > 1e-6 || Math.abs(cm.y - placing.pos.y) > 1e-6)) {
+    rot = Math.atan2(cm.y - placing.pos.y, cm.x - placing.pos.x);
+  }
+  const ghost = createElementNode({
+    id: 'ghost', kind: placing.kind, position: pos, rotation: rot, params: defaultParams(placing.kind),
+  }, SCALE);
+  ghost.setAttribute('class', `${ghost.getAttribute('class')} ghost`);
+  const p = toPx(pos);
+  const deg = (-rot * 180) / Math.PI;
+  ghost.setAttribute('transform', `translate(${p.x.toFixed(2)} ${p.y.toFixed(2)}) rotate(${deg.toFixed(2)})`);
+  ghostGroup.appendChild(ghost);
+
+  if (placing.pos && cm) {
+    const a = toPx(placing.pos);
+    const b = toPx(cm);
+    const line = document.createElementNS(SVG_NS, 'line');
+    line.setAttribute('x1', a.x.toFixed(2));
+    line.setAttribute('y1', a.y.toFixed(2));
+    line.setAttribute('x2', b.x.toFixed(2));
+    line.setAttribute('y2', b.y.toFixed(2));
+    line.setAttribute('class', 'ghost-line');
+    ghostGroup.appendChild(line);
+  }
+}
+
+svg.addEventListener('pointerdown', (e) => {
+  if (!placing) return;
+  e.stopPropagation();
+  const cm = eventToCm(e);
+  if (!placing.pos) {
+    placing.pos = cm;
+    drawGhost(cm);
+    snapHintEl.textContent = '点击画布确定方向（Esc 取消）';
+  } else {
+    const rot = Math.atan2(cm.y - placing.pos.y, cm.x - placing.pos.x);
+    addElement(placing.kind, { ...placing.pos }, (rot * 180) / Math.PI);
+    setPlacing(null);
+  }
+});
+
 /* ---------- 交互：拖拽 + 吸附 ---------- */
-elementsGroup.addEventListener('pointerdown', (e: PointerEvent) => {
+elementsGroup.addEventListener('pointerdown', (e) => {
+  if (placing) return; // 放置模式下不选元件
   const target = (e.target as Element).closest('.element') as SVGGElement | null;
   const id = target?.getAttribute('data-id');
   const el = findEl(id);
@@ -175,6 +240,7 @@ elementsGroup.addEventListener('pointerdown', (e: PointerEvent) => {
 window.addEventListener('pointermove', (e: PointerEvent) => {
   const cm = eventToCm(e);
   coordEl.textContent = `坐标：(${cm.x.toFixed(1)}, ${cm.y.toFixed(1)}) cm`;
+  if (placing) { drawGhost(cm); return; }
   if (!draggingId) return;
   const el = findEl(draggingId);
   if (!el) return;
@@ -194,6 +260,7 @@ window.addEventListener('pointerup', () => {
 });
 
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && placing) { setPlacing(null); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
     const tag = (e.target as HTMLElement)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -203,7 +270,7 @@ window.addEventListener('keydown', (e) => {
 
 /* ---------- 初始化 ---------- */
 buildToolbox(document.getElementById('tool-list') as HTMLUListElement, (kind) => {
-  addElement(kind, { x: 0, y: 0 });
+  setPlacing(placing?.kind === kind ? null : kind);
 });
 
 drawGrid(document.getElementById('grid') as SVGGElement);
@@ -213,6 +280,7 @@ document.getElementById('clear-all')?.addEventListener('click', () => {
   nodes.forEach((n) => n.remove());
   nodes.clear();
   selectedId = null;
+  setPlacing(null);
   syncAll();
 });
 
@@ -231,7 +299,6 @@ function loadInitial(): void {
     syncAll();
     return;
   }
-  // 默认演示场景：点光源 → 凸透镜 → 光屏（u=2f，成倒立等大实像）
   addElement('fan-source', { x: -20, y: 0 }, 0, { wavelength: 0, rays: 16, angle: 40 });
   addElement('convex-lens', { x: 0, y: 0 }, 0, { f: 10, D: 6, n: 1.5 });
   addElement('screen', { x: 20, y: 0 }, 0, { W: 10 });

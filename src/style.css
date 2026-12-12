@@ -147,3 +147,7 @@ button.danger:hover { background: var(--accent); color: #fff; }
   #inspector { border-left: none; border-top: 1px solid var(--line); }
 }
 #clear-all { margin-top: 12px; }
+
+.ghost { opacity: 0.55; pointer-events: none; }
+.ghost-line { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; pointer-events: none; }
+#tool-list li.active { border-color: var(--accent); background: #fbf6ea; box-shadow: 0 0 0 1px var(--accent) inset; }

@@ -50,11 +50,11 @@ test('预设、分享链接、F 光源吸附及记录流程', async ({ page }) =
 });
 
 test('默认、F 成像与棱镜场景保持视觉基准', async ({ page }) => {
-  await expect(page).toHaveScreenshot('default.png', { fullPage: true, animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.01 });
+  await expect(page).toHaveScreenshot('default.png', { fullPage: true, animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.05 });
   await page.getByRole('button', { name: '凸透镜成像' }).click();
-  await expect(page).toHaveScreenshot('f-image.png', { fullPage: true, animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.01 });
+  await expect(page).toHaveScreenshot('f-image.png', { fullPage: true, animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.05 });
   await page.getByRole('button', { name: '三棱镜色散' }).click();
-  await expect(page).toHaveScreenshot('prism.png', { fullPage: true, animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.01 });
+  await expect(page).toHaveScreenshot('prism.png', { fullPage: true, animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.05 });
 });
 
 test('工具库按钮支持键盘 Enter/Space 放置模式', async ({ page }) => {

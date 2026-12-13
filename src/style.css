@@ -157,6 +157,7 @@ h3 { font-size: 13px; margin: 8px 0; }
 .slider { display: block; margin: 10px 0; font-size: 12px; }
 .slider span { display: block; margin-bottom: 4px; color: var(--muted); }
 .slider input { width: 100%; }
+.slider select { width: 100%; }
 .slider em { font-style: normal; color: var(--accent-2); }
 
 button.danger {
@@ -283,21 +284,22 @@ dialog { border:1px solid var(--line); border-radius:8px; color:var(--ink); } kb
   background: #faf7f0;
 }
 #screen-view-svg { display: block; }
+.sv-screen { fill: #fff; stroke: var(--line); stroke-width: 1; }
 .sv-axis { stroke: var(--line); stroke-width: 1; stroke-dasharray: 4 3; }
 .sv-f { stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
-.sv-f.sv-real { stroke: var(--accent-2); }
-.sv-f.sv-virtual { stroke: var(--accent-2); stroke-dasharray: 6 4; opacity: 0.7; }
-.sv-dot.sv-real { fill: var(--accent-2); }
-.sv-dot.sv-virtual { fill: none; stroke: var(--accent-2); stroke-width: 1; }
+.sv-f.sv-captured { stroke: var(--accent-2); }
+.sv-f.sv-theoretical { stroke: var(--muted); stroke-dasharray: 6 4; opacity: 0.8; }
+.sv-dot.sv-captured { fill: var(--accent-2); }
+.sv-dot.sv-theoretical { fill: #fff; stroke: var(--muted); stroke-width: 1; }
 #screen-view-info {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin-top: 6px;
   font-size: 12px;
 }
 .sv-desc { font-weight: 600; color: var(--accent-2); }
 .sv-mag { color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
+.sv-note { color: var(--muted); font-size: 11px; }
 #toggle-lens {
   margin-top: 8px;
   width: 100%;
@@ -345,7 +347,7 @@ dialog { border:1px solid var(--line); border-radius:8px; color:var(--ink); } kb
 #zoom-controls button:hover { border-color: var(--accent); color: var(--accent); }
 #zoom-reset { min-width: 46px; font-size: 12px; }
 #principal-toggle { position:absolute; left:12px; bottom:43px; padding:6px 9px; border:1px solid var(--line); border-radius:7px; background:var(--panel); font-size:12px; color:var(--ink); }
-.principal-ray { stroke:#283593; stroke-width:2.4; stroke-dasharray:8 3; fill:none; opacity:.9; }.screen-f-image { stroke:#167d70; stroke-width:2.3; fill:none; }.screen-focus { fill:#167d70; opacity:.18; }
+.principal-ray { stroke:#283593; stroke-width:2.4; stroke-dasharray:8 3; fill:none; opacity:.9; }
 .principal-extension { stroke-dasharray: 3 4; opacity: 0.75; }
 
 #print-report-content { display: none; }

@@ -2,11 +2,24 @@
 import type { Vec2 } from './vector.js';
 
 export interface Ray {
+  sourceId?: string;
+  /** 同一几何光线的各波长副本共享此 ID。 */
+  rayId: string;
   origin: Vec2;
   dir: Vec2;        // 单位向量
   wavelength: number; // nm
   intensity: number;  // 0..1
   depth: number;      // 已发生的反射/折射次数
+}
+
+export interface ScreenRayHit {
+  rayId: string;
+  point: Vec2;
+  wavelength: number;
+}
+
+export function geometryRayId(sourceId: string, index: number): string {
+  return `${sourceId}::${index}`;
 }
 
 /** 用于绘制的线段 */

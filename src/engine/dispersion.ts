@@ -2,9 +2,12 @@
 /** Cauchy 公式：n(λ) = A + B / λ²，λ 单位 μm */
 export const CAUCHY_A = 1.5046;
 export const CAUCHY_B = 0.0042;
+export const MIN_VISIBLE_WAVELENGTH_NM = 380;
+export const MAX_VISIBLE_WAVELENGTH_NM = 780;
 
 export function refractiveIndex(wavelengthNm: number, a = CAUCHY_A, b = CAUCHY_B): number {
-  const um = wavelengthNm / 1000;
+  const clamped = Math.max(MIN_VISIBLE_WAVELENGTH_NM, Math.min(MAX_VISIBLE_WAVELENGTH_NM, wavelengthNm));
+  const um = clamped / 1000;
   return a + b / (um * um);
 }
 

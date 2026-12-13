@@ -2,13 +2,14 @@
 import {
   OpticalElement, Hit, intersect, propagate, emitRays,
 } from './elements.js';
-import type { Ray, Segment } from './ray.js';
-import type { Vec2 } from './vector.js';
+import type { Ray, ScreenRayHit, Segment } from './ray.js';
 
 export interface TraceResult {
   segments: Segment[];
   /** 光屏 id → 命中点列表 */
-  screenHits: Map<string, Vec2[]>;
+  screenHits: Map<string, ScreenRayHit[]>;
+  /** 光屏 id → 光源 id → 命中点列表 */
+  screenHitsBySource: Map<string, Map<string, ScreenRayHit[]>>;
 }
 
 const MAX_DEPTH = 14;
@@ -21,13 +22,21 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
   const sources = elements.filter((e) => e.kind === 'point-source' || e.kind === 'fan-source' || e.kind === 'parallel-source' || e.kind === 'f-source');
   const obstacles = elements.filter((e) => e.kind !== 'point-source' && e.kind !== 'fan-source' && e.kind !== 'parallel-source' && e.kind !== 'f-source');
   const segments: Segment[] = [];
-  const screenHits = new Map<string, Vec2[]>();
+  const screenHits = new Map<string, ScreenRayHit[]>();
+  const screenHitsBySource = new Map<string, Map<string, ScreenRayHit[]>>();
 
   const queue: Ray[] = [];
-  for (const s of sources) queue.push(...emitRays(s));
+  const lens = elements.find((e) =>
+    e.kind === 'convex-lens' || e.kind === 'concave-lens' ||
+    e.kind === 'plano-convex' || e.kind === 'plano-concave',
+  );
+  for (const s of sources) {
+    const angle = s.kind === 'f-source' && lens ? lens.rotation : s.rotation;
+    queue.push(...emitRays(s, angle));
+  }
 
-  while (queue.length > 0) {
-    const ray = queue.shift()!;
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const ray = queue[cursor];
     if (ray.depth > MAX_DEPTH || segments.length > MAX_SEGMENTS) continue;
 
     let best: HitEntry | null = null;
@@ -50,11 +59,22 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
     segments.push(...result.segments);
     if (result.screenHits && result.screenHits.length > 0) {
       const arr = screenHits.get(best.el.id) ?? [];
-      arr.push(...result.screenHits);
+      arr.push(...result.screenHits.map((point) => ({
+        rayId: ray.rayId, point, wavelength: ray.wavelength,
+      })));
       screenHits.set(best.el.id, arr);
+      if (ray.sourceId) {
+        const bySource = screenHitsBySource.get(best.el.id) ?? new Map<string, ScreenRayHit[]>();
+        const sourceHits = bySource.get(ray.sourceId) ?? [];
+        sourceHits.push(...result.screenHits.map((point) => ({
+          rayId: ray.rayId, point, wavelength: ray.wavelength,
+        })));
+        bySource.set(ray.sourceId, sourceHits);
+        screenHitsBySource.set(best.el.id, bySource);
+      }
     }
     queue.push(...result.rays);
   }
 
-  return { segments, screenHits };
+  return { segments, screenHits, screenHitsBySource };
 }

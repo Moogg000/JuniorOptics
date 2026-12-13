@@ -1,5 +1,10 @@
 import { test, expect } from '@playwright/test';
 
+function sceneCode(payload: unknown): string {
+  return Buffer.from(JSON.stringify(payload)).toString('base64')
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
   await page.evaluate(() => document.fonts.ready);
@@ -22,7 +27,20 @@ test('预设、分享链接、F 光源吸附及记录流程', async ({ page }) =
   page.on('pageerror', (error) => errors.push(error.message));
   await page.getByRole('button', { name: '凸透镜成像' }).click();
   await expect(page.locator('#task-card')).toContainText('u = 2f');
-  await expect(page.locator('#screen-hits .screen-f-image')).toHaveCount(1);
+  await expect(page.locator('#screen-hits .screen-f-image')).toHaveCount(0);
+  const screenHits = page.locator('#screen-hits .screen-hit');
+  await expect(screenHits).toHaveCount(5);
+  expect(new Set(await screenHits.evaluateAll((nodes) =>
+    nodes.map((node) => (node as SVGElement).dataset.rayId))).size).toBe(5);
+  expect(await screenHits.evaluateAll((nodes) =>
+    nodes.every((node) => (node as SVGCircleElement).dataset.whiteLight === 'true' &&
+      (node as SVGCircleElement).style.fill === 'rgb(255, 255, 255)'))).toBe(true);
+  await page.locator('#elements .element-f-source').click({ force: true });
+  await page.getByRole('tab', { name: '推导' }).click();
+  await expect(page.locator('#calc')).toContainText('白光（多个代表波长）');
+  await page.getByRole('tab', { name: '成像' }).click();
+  await expect(page.locator('#screen-view-svg .sv-f.sv-captured')).toHaveCount(1);
+  await expect(page.locator('#screen-view-info')).toContainText('屏上实像（五条独立光线均命中）');
   await page.getByRole('tab', { name: '记录' }).click();
   await page.getByRole('button', { name: '记录当前' }).click();
   expect(errors).toEqual([]);
@@ -32,11 +50,11 @@ test('预设、分享链接、F 光源吸附及记录流程', async ({ page }) =
 });
 
 test('默认、F 成像与棱镜场景保持视觉基准', async ({ page }) => {
-  await expect(page).toHaveScreenshot('default.png', { fullPage: true, animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.05 });
+  await expect(page).toHaveScreenshot('default.png', { fullPage: true, animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.01 });
   await page.getByRole('button', { name: '凸透镜成像' }).click();
-  await expect(page).toHaveScreenshot('f-image.png', { fullPage: true, animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.05 });
+  await expect(page).toHaveScreenshot('f-image.png', { fullPage: true, animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.01 });
   await page.getByRole('button', { name: '三棱镜色散' }).click();
-  await expect(page).toHaveScreenshot('prism.png', { fullPage: true, animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.05 });
+  await expect(page).toHaveScreenshot('prism.png', { fullPage: true, animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.01 });
 });
 
 test('工具库按钮支持键盘 Enter/Space 放置模式', async ({ page }) => {
@@ -58,6 +76,20 @@ test('凸凹透镜切换立即刷新类型和参数符号', async ({ page }) => 
   await expect(page.getByRole('button', { name: '切换为凸透镜' })).toBeVisible();
   await page.getByRole('tab', { name: '参数' }).click();
   await expect(page.locator('input[data-key="f"]')).toHaveValue('-8');
+});
+
+test('透镜焦距变短时口径上限同步收紧', async ({ page }) => {
+  await page.getByRole('button', { name: '凸透镜成像' }).click();
+  await page.locator('#elements .element-convex-lens').click();
+  const focal = page.locator('#params input[data-key="f"]');
+  const aperture = page.locator('#params input[data-key="D"]');
+  await focal.evaluate((el: HTMLInputElement) => {
+    el.value = '2';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(aperture).toHaveAttribute('min', '1');
+  await expect(aperture).toHaveAttribute('max', '1');
+  await expect(aperture).toHaveValue('1');
 });
 
 test('参数滑块和拖动可逐步撤销', async ({ page }) => {
@@ -168,4 +200,350 @@ test('主光线虚像和 u=f 分支保持安全几何', async ({ page }) => {
   await page.locator('#principal-rays').check();
   await expect(page.locator('#principal-ray-layer .principal-extension')).toHaveCount(0);
   await expect(page.locator('#principal-ray-layer .principal-ray')).toHaveCount(6);
+});
+
+test('自由空场景和活动预设可以通过分享链接恢复', async ({ page }) => {
+  await page.getByRole('button', { name: '自由探索' }).click();
+  await expect(page.locator('#elements .element')).toHaveCount(0);
+  await expect(page.locator('#task-card')).toContainText('自由探索');
+  await page.reload();
+  await expect(page.locator('#elements .element')).toHaveCount(0);
+  await expect(page.locator('#task-card')).toContainText('自由探索');
+
+  const code = sceneCode({
+    version: 2,
+    activePreset: 'prism',
+    elements: [],
+    records: [{
+      id: 'empty-record', u: 10, v: 10, description: '实像',
+      receivable: true, observation: '空场景记录',
+    }],
+  });
+  await page.goto(`/#config=${code}`);
+  await expect(page.locator('#elements .element')).toHaveCount(0);
+  await expect(page.locator('#task-card')).toContainText('三棱镜色散');
+  await page.getByRole('tab', { name: '记录' }).click();
+  await expect(page.locator('.record input')).toHaveValue('空场景记录');
+});
+
+test('偏轴或旋转光屏、凹透镜不会误报清晰或完成', async ({ page }) => {
+  await page.getByRole('button', { name: '凸透镜成像' }).click();
+  await expect(page.locator('#task-card .task-done')).toBeVisible();
+  await expect(page.locator('#screen-hits .screen-f-image')).toHaveCount(0);
+  const screenHits = page.locator('#screen-hits .screen-hit');
+  await expect(screenHits).toHaveCount(5);
+  expect(new Set(await screenHits.evaluateAll((nodes) =>
+    nodes.map((node) => (node as SVGElement).dataset.rayId))).size).toBe(5);
+  expect(await screenHits.evaluateAll((nodes) =>
+    nodes.every((node) => (node as SVGCircleElement).dataset.whiteLight === 'true'))).toBe(true);
+  await page.getByRole('tab', { name: '成像' }).click();
+  await expect(page.locator('#screen-view-svg .sv-f.sv-captured')).toHaveCount(1);
+  await expect(page.locator('#screen-view-info')).toContainText('屏上实像（五条独立光线均命中）');
+  await expect(page.locator('#screen-view-info')).toContainText('屏幕正视预览');
+
+  const base = [
+    { kind: 'f-source', pos: [-16, 0], rot: 0, params: { height: 4, wavelength: 550 } },
+    { kind: 'convex-lens', pos: [0, 0], rot: 0, params: { f: 8, D: 10 } },
+    { kind: 'screen', pos: [16, 0], rot: 0, params: { W: 10 } },
+  ];
+  for (const screen of [
+    { kind: 'screen', pos: [16, 20], rot: 0, params: { W: 10 } },
+    { kind: 'screen', pos: [16, 0], rot: Math.PI / 4, params: { W: 10 } },
+  ]) {
+    await page.goto(`/#config=${sceneCode({ version: 2, activePreset: 'lens', elements: [...base.slice(0, 2), screen] })}`);
+    await expect(page.locator('#task-card .task-done')).toHaveCount(0);
+    await expect(page.locator('#screen-hits .screen-f-image')).toHaveCount(0);
+    await page.getByRole('tab', { name: '成像' }).click();
+    await expect(page.locator('#screen-view-svg .sv-f.sv-captured')).toHaveCount(0);
+    await expect(page.locator('#screen-view-svg .sv-f.sv-theoretical')).toHaveCount(1);
+    await expect(page.locator('#screen-view-info')).toContainText('理论实像（当前光屏未捕获）');
+  }
+  await page.goto(`/#config=${sceneCode({
+    version: 2,
+    activePreset: 'lens',
+    elements: [base[0], { ...base[1], kind: 'concave-lens', params: { f: -8, D: 10 } }, base[2]],
+  })}`);
+  await expect(page.locator('#task-card .task-done')).toHaveCount(0);
+});
+
+test('白光经三棱镜色散后按实际波长颜色显示', async ({ page }) => {
+  await page.goto(`/#config=${sceneCode({
+    version: 2,
+    elements: [
+      { kind: 'point-source', pos: [-10, 0], rot: 0, params: { wavelength: 0 } },
+      { kind: 'prism', pos: [0, 0], rot: 0, params: { A: 60, H: 7 } },
+      { kind: 'screen', pos: [3, 0], rot: 0, params: { W: 20 } },
+    ],
+  })}`);
+  const screenHits = page.locator('#screen-hits .screen-hit');
+  await expect(screenHits).toHaveCount(5);
+  const rendered = await screenHits.evaluateAll((nodes) => nodes.map((node) => {
+    const circle = node as SVGCircleElement;
+    return {
+      rayId: circle.dataset.rayId,
+      wavelength: circle.dataset.wavelength,
+      whiteLight: circle.dataset.whiteLight,
+      fill: circle.style.fill,
+      cx: circle.getAttribute('cx'),
+      cy: circle.getAttribute('cy'),
+    };
+  }));
+  expect(new Set(rendered.map((hit) => hit.rayId)).size).toBe(1);
+  expect(new Set(rendered.map((hit) => hit.wavelength)).size).toBe(5);
+  expect(rendered.every((hit) => hit.whiteLight !== 'true')).toBe(true);
+  expect(new Set(rendered.map((hit) => hit.fill)).size).toBeGreaterThan(1);
+  for (const rayId of new Set(rendered.map((hit) => hit.rayId))) {
+    const rayHits = rendered.filter((hit) => hit.rayId === rayId);
+    const positions = rayHits.map((hit) => `${hit.cx},${hit.cy}`);
+    expect(new Set(positions).size).toBe(rayHits.length);
+  }
+});
+
+test('玻璃砖与平面镜预设参数生效', async ({ page }) => {
+  await page.getByRole('button', { name: '平面镜成像' }).click();
+  const mirror = page.locator('#elements .element-plane-mirror .body');
+  await expect(mirror).toHaveAttribute('y1', '-140');
+  await expect(mirror).toHaveAttribute('y2', '140');
+  await page.getByRole('button', { name: '玻璃砖侧移' }).click();
+  await expect.poll(async () => {
+    const angle = await page.locator('#rays .ray').evaluateAll((nodes) => {
+      for (const node of nodes) {
+        const line = node as SVGLineElement;
+        const dx = Number(line.getAttribute('x2')) - Number(line.getAttribute('x1'));
+        const dy = Number(line.getAttribute('y2')) - Number(line.getAttribute('y1'));
+        if (dx > 20 && line.getAttribute('x1') && Number(line.getAttribute('x1')) < 100) {
+          return Math.atan2(-dy, dx) * 180 / Math.PI;
+        }
+      }
+      return null;
+    });
+    return angle !== null && Math.abs(angle - 10) < 1;
+  }).toBe(true);
+});
+
+test('新增与拖动位置使用同一 ±200 cm 边界并可往返分享链接', async ({ page }) => {
+  await page.goto(`/#config=${sceneCode({
+    version: 2,
+    elements: [{ id: 'edge-screen', kind: 'screen', pos: [180, 0], rot: 0, params: { W: 10 } }],
+  })}`);
+  const workbench = page.locator('#workbench');
+  const bounds = await workbench.boundingBox();
+  expect(bounds).not.toBeNull();
+  if (!bounds) return;
+
+  await workbench.evaluate((svg) => svg.setAttribute('viewBox', '3600 0 800 600'));
+  const screen = page.locator('#elements .element-screen');
+  const screenBox = await screen.boundingBox();
+  expect(screenBox).not.toBeNull();
+  if (!screenBox) return;
+  const startX = screenBox.x + screenBox.width / 2;
+  const startY = screenBox.y + screenBox.height / 2;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + 600, startY, { steps: 3 });
+  await page.mouse.up();
+  await expect.poll(async () => screen.getAttribute('transform')).toContain('translate(4400.00 300.00)');
+
+  const payloadFromUrl = async () => page.evaluate(() => {
+    const encoded = location.hash.slice('#config='.length).replace(/-/g, '+').replace(/_/g, '/');
+    const padded = encoded + '='.repeat((4 - encoded.length % 4) % 4);
+    return JSON.parse(decodeURIComponent(escape(atob(padded))));
+  });
+  await expect.poll(async () => (await payloadFromUrl()).elements[0].pos[0]).toBe(200);
+
+  await workbench.evaluate((svg) => svg.setAttribute('viewBox', '4000 0 800 600'));
+  await page.locator('#tool-list .tool-group-toggle').last().click();
+  await page.locator('#tool-list button[data-tool="screen"]').click();
+  await page.mouse.click(bounds.x + bounds.width * 0.75, bounds.y + bounds.height / 2);
+  await expect(page.locator('#elements .element-screen')).toHaveCount(2);
+  await expect.poll(async () => {
+    const payload = await payloadFromUrl();
+    return payload.elements.length === 2 ? payload.elements[1].pos[0] : null;
+  }).toBe(200);
+  const savedPositions = (await payloadFromUrl()).elements.map((element: { pos: number[] }) => element.pos);
+  expect(savedPositions.every(([x, y]: number[]) =>
+    Math.abs(x) <= 200 && Math.abs(y) <= 200)).toBe(true);
+});
+
+test('记录输入保留原生撤销并限制观察文本长度', async ({ page }) => {
+  await page.getByRole('button', { name: '凸透镜成像' }).click();
+  await page.getByRole('tab', { name: '记录' }).click();
+  await page.getByRole('button', { name: '记录当前' }).click();
+  const input = page.locator('.record input');
+  await expect(input).toHaveAttribute('maxlength', '1000');
+  await input.click();
+  await input.pressSequentially('observation');
+  await page.evaluate(() => {
+    (window as unknown as { undoPrevented?: boolean }).undoPrevented = false;
+    window.addEventListener('keydown', (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        (window as unknown as { undoPrevented: boolean }).undoPrevented = event.defaultPrevented;
+      }
+    });
+  });
+  await input.press('Control+z');
+  expect(await page.evaluate(() => (window as unknown as { undoPrevented: boolean }).undoPrevented)).toBe(false);
+  await expect(page.locator('#elements .element')).toHaveCount(3);
+
+  await input.evaluate((el: HTMLInputElement) => {
+    el.value = '字'.repeat(1200);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect(input).toHaveValue('字'.repeat(1000));
+  await page.reload();
+  await page.getByRole('tab', { name: '记录' }).click();
+  await expect(page.locator('.record input')).toHaveValue('字'.repeat(1000));
+});
+
+test('只有记录时清空也必须确认', async ({ page }) => {
+  const code = sceneCode({
+    version: 2,
+    activePreset: 'free',
+    elements: [],
+    records: [{
+      id: 'record-only', u: 10, v: 10, description: '实像',
+      receivable: true, observation: '保留记录',
+    }],
+  });
+  await page.goto(`/#config=${code}`);
+  await page.getByRole('tab', { name: '记录' }).click();
+  await page.evaluate(() => {
+    (window as unknown as { confirmCalls?: number }).confirmCalls = 0;
+    window.confirm = () => {
+      (window as unknown as { confirmCalls: number }).confirmCalls += 1;
+      return false;
+    };
+  });
+  await page.getByRole('button', { name: '清空工作台' }).click();
+  expect(await page.evaluate(() => (window as unknown as { confirmCalls: number }).confirmCalls)).toBe(1);
+  await expect(page.locator('.record input')).toHaveValue('保留记录');
+});
+
+test('单色波长控件只允许可见光范围', async ({ page }) => {
+  await page.goto(`/#config=${sceneCode({
+    version: 2,
+    elements: [{ kind: 'parallel-source', pos: [-10, 0], rot: 0, params: { wavelength: 0 } }],
+  })}`);
+  await page.locator('#elements .element-parallel-source').click();
+  const mode = page.locator('#params select[data-key="__wavelength-mode"]');
+  const wavelength = page.locator('#params input[data-key="wavelength"]');
+  await expect(mode).toHaveValue('white');
+  await expect(wavelength).toBeDisabled();
+  await expect(wavelength).toHaveAttribute('min', '380');
+  await expect(wavelength).toHaveAttribute('max', '780');
+  await mode.selectOption('mono');
+  await expect(wavelength).toBeEnabled();
+  await expect(wavelength).toHaveValue('550');
+});
+
+test('平行光角度滑块和分享链接采用一致的近轴范围', async ({ page }) => {
+  await page.goto(`/#config=${sceneCode({
+    version: 2,
+    elements: [{ kind: 'parallel-source', pos: [-10, 0], rot: 0, params: { angle: 90 } }],
+  })}`);
+  await page.locator('#elements .element-parallel-source').click();
+  const angle = page.locator('#params input[data-key="angle"]');
+  await expect(angle).toHaveAttribute('min', '-10');
+  await expect(angle).toHaveAttribute('max', '10');
+  await expect(angle).toHaveValue('10');
+});
+
+test('分享链接中 f=2 cm 的孔径解析值与滑块边界一致', async ({ page }) => {
+  await page.goto(`/#config=${sceneCode({
+    version: 2,
+    elements: [{ kind: 'convex-lens', pos: [0, 0], rot: 0, params: { f: 2, D: 12 } }],
+  })}`);
+  await page.locator('#elements .element-convex-lens').click();
+  const aperture = page.locator('#params input[data-key="D"]');
+  await expect(aperture).toHaveAttribute('min', '1');
+  await expect(aperture).toHaveAttribute('max', '1');
+  await expect(aperture).toHaveValue('1');
+});
+
+test('f=2 cm 最小口径下 F 光屏任务可达且裁切状态有提示', async ({ page }) => {
+  const elements = (height: number) => [
+    { id: 'short-f', kind: 'f-source', pos: [-4, 0], rot: Math.PI / 4, params: { height, wavelength: 0 } },
+    { id: 'short-lens', kind: 'convex-lens', pos: [0, 0], rot: 0, params: { f: 2, D: 1 } },
+    { id: 'short-screen', kind: 'screen', pos: [4, 0], rot: 0, params: { W: 4 } },
+  ];
+  await page.goto(`/#config=${sceneCode({
+    version: 2, activePreset: 'lens', elements: elements(0.5),
+  })}`);
+  await expect(page.locator('#task-card .task-done')).toContainText('已完成');
+  const screenHits = page.locator('#screen-hits .screen-hit');
+  await expect(screenHits).toHaveCount(5);
+  expect(new Set(await screenHits.evaluateAll((nodes) =>
+    nodes.map((node) => (node as SVGElement).dataset.rayId))).size).toBe(5);
+  expect(await screenHits.evaluateAll((nodes) =>
+    nodes.every((node) => (node as SVGCircleElement).dataset.whiteLight === 'true'))).toBe(true);
+  await page.locator('#elements .element-f-source').click();
+  await expect(page.locator('#params input[data-key="height"]')).toHaveAttribute('min', '0.5');
+
+  await page.goto(`/#config=${sceneCode({
+    version: 2, activePreset: 'lens', elements: elements(2),
+  })}`);
+  await expect(page.locator('#task-card .task-done')).toHaveCount(0);
+  await expect(page.locator('#task-card')).toContainText('像面位置已对齐');
+  await expect(page.locator('#task-card')).toContainText('降低 F 光源高度');
+  await page.getByRole('tab', { name: '成像' }).click();
+  await expect(page.locator('#screen-view-svg .sv-f.sv-captured')).toHaveCount(0);
+  await expect(page.locator('#screen-view-svg .sv-f.sv-theoretical')).toHaveCount(1);
+  await expect(page.locator('#screen-view-info')).toContainText('理论实像（当前光屏未捕获）');
+});
+
+test('元件达到上限后新增失败会保留容量提示', async ({ page }) => {
+  const elements = Array.from({ length: 128 }, (_, i) => ({
+    id: `screen-${i}`,
+    kind: 'screen',
+    pos: [-200, -200],
+    rot: 0,
+    params: { W: 4 },
+  }));
+  await page.goto(`/#config=${sceneCode({ version: 2, elements })}`);
+  const placed = page.locator('#elements .element');
+  await expect(placed).toHaveCount(128);
+
+  await page.locator('#tool-list .tool-group-toggle').last().click();
+  await page.locator('#tool-list button[data-tool="screen"]').click();
+  await expect(page.locator('#tool-list li[data-tool="screen"]')).toHaveClass(/active/);
+
+  const bounds = await page.locator('#workbench').boundingBox();
+  expect(bounds).not.toBeNull();
+  if (!bounds) return;
+  await page.mouse.click(bounds.x + bounds.width * 0.75, bounds.y + bounds.height / 2);
+
+  await expect(placed).toHaveCount(128);
+  await expect(page.locator('#snap-hint')).toHaveText('工作台最多放置 128 个元件');
+  await expect(page.locator('#tool-list li[data-tool="screen"]')).toHaveClass(/active/);
+});
+
+test('CSV Blob URL 在下载启动后延迟释放', async ({ page }) => {
+  await page.getByRole('button', { name: '凸透镜成像' }).click();
+  await page.getByRole('tab', { name: '记录' }).click();
+  await page.evaluate(() => {
+    const state = window as unknown as { revokeCalls: string[]; delayed?: () => void; delay?: number };
+    state.revokeCalls = [];
+    URL.createObjectURL = () => 'blob:test-csv';
+    URL.revokeObjectURL = (url) => state.revokeCalls.push(url);
+    HTMLAnchorElement.prototype.click = function click() {};
+    window.setTimeout = ((callback: TimerHandler, delay?: number) => {
+      state.delayed = callback as () => void;
+      state.delay = delay;
+      return 1;
+    }) as typeof window.setTimeout;
+  });
+  await page.getByRole('button', { name: '导出 CSV' }).click();
+  expect(await page.evaluate(() => (window as unknown as { revokeCalls: string[] }).revokeCalls)).toEqual([]);
+  expect(await page.evaluate(() => (window as unknown as { delay: number }).delay)).toBe(1000);
+  await page.evaluate(() => (window as unknown as { delayed: () => void }).delayed());
+  expect(await page.evaluate(() => (window as unknown as { revokeCalls: string[] }).revokeCalls)).toEqual(['blob:test-csv']);
+});
+
+test('窄视口工作台和操作区无横向溢出', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(page.locator('#workbench')).toBeVisible();
+  await expect(page.locator('#mobile-panel-toggle')).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  expect(overflow).toBe(false);
 });

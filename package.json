@@ -12,9 +12,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node tests/run-tests.mjs",
+    "typecheck": "tsc --noEmit",
     "test:ui": "playwright test",
     "test:visual:update": "playwright test --update-snapshots",
-    "test:all": "npm test && npm run build && npm run test:ui"
+    "test:all": "npm test && npm run typecheck && npm run build && npm run test:ui"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",

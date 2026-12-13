@@ -1,11 +1,13 @@
 /** 场景渲染：网格、光路、像点、光屏命中 */
 import type { Vec2 } from '../engine/vector.js';
-import type { Segment } from '../engine/ray.js';
+import type { ScreenRayHit, Segment } from '../engine/ray.js';
 import type { ImageMarker } from '../engine/image.js';
 import type { OpticalElement } from '../engine/elements.js';
+import { screenHitStatistics } from '../engine/elements.js';
 import { wavelengthToColor } from '../engine/dispersion.js';
 
 const NS = 'http://www.w3.org/2000/svg';
+const SCREEN_HIT_COINCIDENCE_TOLERANCE = 1e-4;
 
 export const SCALE = 20;      // px / cm
 export const VIEW_W = 800;
@@ -115,25 +117,70 @@ export function drawImages(g: SVGGElement, images: ImageMarker[]): void {
 /** 光屏命中点：若命中集中则高亮为实像 */
 export function drawScreenHits(
   g: SVGGElement,
-  hits: Map<string, Vec2[]>,
+  hits: Map<string, ScreenRayHit[]>,
   elements: OpticalElement[],
 ): void {
   clearGroup(g);
   for (const [id, pts] of hits) {
     const el = elements.find((e) => e.id === id);
     if (!el) continue;
-    for (const pt of pts) {
-      const p = toPx(pt);
-      g.appendChild(node('circle', {
-        cx: p.x.toFixed(2), cy: p.y.toFixed(2), r: '2.5', class: 'screen-hit',
-      }));
+    const hitsByRayId = new Map<string, ScreenRayHit[]>();
+    for (const hit of pts) {
+      const rayHits = hitsByRayId.get(hit.rayId) ?? [];
+      rayHits.push(hit);
+      hitsByRayId.set(hit.rayId, rayHits);
     }
-    if (pts.length >= 3) {
-      const c = node('circle', { class: 'screen-glow', r: '10' });
-      // 命中质心
-      const cx = pts.reduce((a, b) => a + b.x, 0) / pts.length;
-      const cy = pts.reduce((a, b) => a + b.y, 0) / pts.length;
-      const p = toPx({ x: cx, y: cy });
+    for (const [rayId, rayHits] of hitsByRayId) {
+      const positionGroups: ScreenRayHit[][] = [];
+      for (const hit of rayHits) {
+        const group = positionGroups.find((candidate) =>
+          Math.hypot(
+            candidate[0].point.x - hit.point.x,
+            candidate[0].point.y - hit.point.y,
+          ) <= SCREEN_HIT_COINCIDENCE_TOLERANCE);
+        if (group) group.push(hit);
+        else positionGroups.push([hit]);
+      }
+
+      for (const group of positionGroups) {
+        const wavelengths = new Set(group.map((hit) => hit.wavelength));
+        if (wavelengths.size > 1) {
+          const point = group.reduce(
+            (sum, hit) => ({ x: sum.x + hit.point.x / group.length, y: sum.y + hit.point.y / group.length }),
+            { x: 0, y: 0 },
+          );
+          const p = toPx(point);
+          g.appendChild(node('circle', {
+            cx: p.x.toFixed(2), cy: p.y.toFixed(2), r: '2.5',
+            class: 'screen-hit screen-hit-white',
+            'data-ray-id': rayId,
+            'data-wavelength': 'white',
+            'data-white-light': 'true',
+            'data-wavelengths': [...wavelengths].sort((a, b) => a - b).join(','),
+            style: 'fill:rgb(255, 255, 255)',
+          }));
+          continue;
+        }
+
+        for (const hit of group) {
+          const p = toPx(hit.point);
+          g.appendChild(node('circle', {
+            cx: p.x.toFixed(2), cy: p.y.toFixed(2), r: '2.5', class: 'screen-hit',
+            'data-ray-id': rayId,
+            'data-wavelength': String(hit.wavelength),
+            style: `fill:${wavelengthToColor(hit.wavelength)}`,
+          }));
+        }
+      }
+    }
+    const stats = screenHitStatistics(el, pts);
+    if (stats.focused) {
+      const c = node('circle', {
+        class: 'screen-glow',
+        r: String(Math.max(5, Math.min(12, 5 + stats.spread * 8))),
+        'data-spread': stats.spread.toFixed(3),
+      });
+      const p = toPx(stats.centroid);
       c.setAttribute('cx', p.x.toFixed(2));
       c.setAttribute('cy', p.y.toFixed(2));
       g.appendChild(c);

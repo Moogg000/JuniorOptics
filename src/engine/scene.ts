@@ -1,6 +1,7 @@
 /** 场景状态与 URL hash 序列化 */
-import { ELEMENT_DEFS, SOURCE_DEFS } from './elements.js';
+import { ELEMENT_DEFS, SOURCE_DEFS, maxLensAperture } from './elements.js';
 import type { ElementKind, ElementParams, OpticalElement } from './elements.js';
+import type { Vec2 } from './vector.js';
 
 export interface SceneElementData {
   id?: string;
@@ -14,7 +15,12 @@ export interface SceneElementData {
 export interface ExperimentRecord {
   id: string; u: number; v: number | null; description: string; receivable: boolean; observation: string;
 }
-export interface ScenePayload { version: 2; elements: SceneElementData[]; records?: ExperimentRecord[]; }
+export interface ScenePayload {
+  version: 2;
+  elements: SceneElementData[];
+  records?: ExperimentRecord[];
+  activePreset?: string;
+}
 
 const KNOWN_KINDS: ReadonlySet<string> = new Set([
   ...Object.keys(ELEMENT_DEFS),
@@ -26,9 +32,52 @@ const isFiniteNumber = (v: unknown): v is number =>
 
 export const POSITION_LIMIT = 200;
 export const RECORD_VALUE_LIMIT = 10000;
+export const MAX_SCENE_ELEMENTS = 128;
+export const MAX_SCENE_RECORDS = 20;
+export const MAX_OBSERVATION_LENGTH = 1000;
+export const MAX_DESCRIPTION_LENGTH = 500;
+export const MAX_SCENE_HASH_LENGTH = 250_000;
 
 const clamp = (v: number, min: number, max: number): number =>
   Math.max(min, Math.min(max, v));
+
+export function positionWithinBounds(position: Vec2): boolean {
+  return Number.isFinite(position.x) && Number.isFinite(position.y) &&
+    Math.abs(position.x) <= POSITION_LIMIT && Math.abs(position.y) <= POSITION_LIMIT;
+}
+
+export function constrainScenePosition(position: Vec2): Vec2 {
+  return {
+    x: clamp(position.x, -POSITION_LIMIT, POSITION_LIMIT),
+    y: clamp(position.y, -POSITION_LIMIT, POSITION_LIMIT),
+  };
+}
+
+function cleanText(value: string, limit: number): string {
+  let out = '';
+  for (let i = 0; i < value.length && out.length < limit; i++) {
+    const code = value.charCodeAt(i);
+    let char = value[i];
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        char += value[++i];
+      } else {
+        char = '\ufffd';
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      char = '\ufffd';
+    } else if (code <= 0x1f || code === 0x7f) {
+      char = ' ';
+    }
+    if (out.length + char.length > limit) break;
+    out += char;
+  }
+  return out;
+}
+
+export const sanitizeObservation = (value: string): string =>
+  cleanText(value, MAX_OBSERVATION_LENGTH);
 
 /** CSV 单元格公式注入防护：引号前转义，以及首部空白后的公式前缀加单引号。 */
 export function escapeCsvCell(value: unknown): string {
@@ -55,14 +104,15 @@ export function sanitizeSceneData(data: unknown): SceneElementData[] {
   const out: SceneElementData[] = [];
   const usedIds = new Set<string>();
   let fallbackIndex = 0;
-  for (const item of data) {
+  for (const item of data.slice(0, MAX_SCENE_ELEMENTS)) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
     const kind = rec.kind;
     if (typeof kind !== 'string' || !KNOWN_KINDS.has(kind)) continue;
     const pos = rec.pos;
     if (!Array.isArray(pos) || pos.length < 2) continue;
-    if (!isFiniteNumber(pos[0]) || !isFiniteNumber(pos[1])) continue;
+    if (!isFiniteNumber(pos[0]) || !isFiniteNumber(pos[1]) ||
+        Math.abs(pos[0]) > POSITION_LIMIT || Math.abs(pos[1]) > POSITION_LIMIT) continue;
     const rot = normalizeRotation(isFiniteNumber(rec.rot) ? rec.rot : 0);
     const rawParams = rec.params;
     const elementKind = kind as ElementKind;
@@ -79,6 +129,9 @@ export function sanitizeSceneData(data: unknown): SceneElementData[] {
       const candidate = isFiniteNumber(raw[key]) ? raw[key] : defs.defaults[key];
       if (candidate !== undefined) params[key] = clamp(candidate, meta.min, meta.max);
     }
+    if (sourceKind && params.wavelength !== undefined && params.wavelength > 0) {
+      params.wavelength = clamp(params.wavelength, 380, 780);
+    }
     if (elementKind === 'glass-block') {
       const candidate = isFiniteNumber(raw.n) ? raw.n : defs.defaults.n;
       params.n = clamp(candidate, 1, 2.2);
@@ -89,8 +142,12 @@ export function sanitizeSceneData(data: unknown): SceneElementData[] {
     if (elementKind === 'concave-lens' || elementKind === 'plano-concave') {
       params.f = -Math.abs(params.f || defs.defaults.f);
     }
+    if (elementKind === 'convex-lens' || elementKind === 'concave-lens' ||
+        elementKind === 'plano-convex' || elementKind === 'plano-concave') {
+      params.D = Math.min(params.D ?? 6, maxLensAperture(params.f ?? 10));
+    }
     let id = typeof rec.id === 'string' && rec.id.length > 0 && rec.id.length <= 100
-      ? rec.id
+      ? cleanText(rec.id, 100)
       : undefined;
     if (id && usedIds.has(id)) id = undefined;
     if (!id) {
@@ -103,10 +160,7 @@ export function sanitizeSceneData(data: unknown): SceneElementData[] {
     out.push({
       id,
       kind: elementKind,
-      pos: [
-        clamp(pos[0], -POSITION_LIMIT, POSITION_LIMIT),
-        clamp(pos[1], -POSITION_LIMIT, POSITION_LIMIT),
-      ],
+      pos: [pos[0], pos[1]],
       rot,
       params,
     });
@@ -126,67 +180,106 @@ const round = (n: number, digits = 3): number => {
 };
 
 export function sceneData(elements: OpticalElement[]): SceneElementData[] {
-  return elements.map((e) => ({
-    id: e.id,
-    kind: e.kind,
-    pos: [round(e.position.x), round(e.position.y)],
-    rot: round(e.rotation, 4),
-    params: Object.fromEntries(
-      Object.entries(e.params).map(([k, v]) => [k, round(v, 4)]),
-    ),
-  }));
+  return elements.slice(0, MAX_SCENE_ELEMENTS).map((e) => {
+    if (!positionWithinBounds(e.position)) {
+      throw new RangeError(`元件位置必须位于 ±${POSITION_LIMIT} cm 范围内`);
+    }
+    return {
+      id: cleanText(e.id, 100),
+      kind: e.kind,
+      pos: [round(e.position.x), round(e.position.y)],
+      rot: round(e.rotation, 4),
+      params: Object.fromEntries(
+        Object.entries(e.params).map(([k, v]) => [k, round(v, 4)]),
+      ),
+    };
+  });
 }
 
-export function serializeScene(elements: OpticalElement[], records: ExperimentRecord[] = []): string {
-  return JSON.stringify({ version: 2, elements: sceneData(elements), records } satisfies ScenePayload);
+export function sanitizeRecords(data: unknown): ExperimentRecord[] {
+  if (!Array.isArray(data)) return [];
+  const out: ExperimentRecord[] = [];
+  const usedIds = new Set<string>();
+  let fallbackIndex = 0;
+  for (const item of data.slice(0, MAX_SCENE_RECORDS)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.id !== 'string' || rec.id.length === 0 ||
+        !isFiniteNumber(rec.u) || (rec.v !== null && !isFiniteNumber(rec.v)) ||
+        typeof rec.description !== 'string' || typeof rec.receivable !== 'boolean' ||
+        typeof rec.observation !== 'string') continue;
+    let id = cleanText(rec.id, 100);
+    if (usedIds.has(id)) {
+      do {
+        fallbackIndex += 1;
+        id = `r-safe-${fallbackIndex}`;
+      } while (usedIds.has(id));
+    }
+    usedIds.add(id);
+    out.push({
+      id,
+      u: clamp(rec.u, -RECORD_VALUE_LIMIT, RECORD_VALUE_LIMIT),
+      v: rec.v === null ? null : clamp(rec.v, -RECORD_VALUE_LIMIT, RECORD_VALUE_LIMIT),
+      description: cleanText(rec.description, MAX_DESCRIPTION_LENGTH),
+      receivable: rec.receivable,
+      observation: sanitizeObservation(rec.observation),
+    });
+  }
+  return out;
 }
 
-export function encodeScene(elements: OpticalElement[], records: ExperimentRecord[] = []): string {
-  const json = serializeScene(elements, records);
+export function serializeScene(
+  elements: OpticalElement[],
+  records: ExperimentRecord[] = [],
+  activePreset = 'lens',
+): string {
+  const payload: ScenePayload = {
+    version: 2,
+    elements: sceneData(elements),
+    records: sanitizeRecords(records),
+    activePreset: activePreset.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40),
+  };
+  return JSON.stringify(payload);
+}
+
+export function encodeScene(elements: OpticalElement[], records: ExperimentRecord[] = [], activePreset = 'lens'): string {
+  const json = serializeScene(elements, records, activePreset);
   const b64 = btoa(unescape(encodeURIComponent(json)));
-  return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const encoded = b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  if (encoded.length > MAX_SCENE_HASH_LENGTH) throw new RangeError('场景分享数据超过大小上限');
+  return encoded;
 }
 
 export function decodeScenePayload(hash: string): ScenePayload | null {
   try {
+    if (hash.length > MAX_SCENE_HASH_LENGTH + 8) return null;
     let b64 = hash.replace(/^#?config=/, '').replace(/-/g, '+').replace(/_/g, '/');
     while (b64.length % 4 !== 0) b64 += '=';
     const json = decodeURIComponent(escape(atob(b64)));
     const raw = JSON.parse(json) as unknown;
-    const data = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' ? (raw as Record<string, unknown>).elements : null);
+    const isLegacyArray = Array.isArray(raw);
+    const payload = raw && typeof raw === 'object' && !isLegacyArray
+      ? raw as Record<string, unknown>
+      : null;
+    if (!isLegacyArray && (!payload || payload.version !== 2)) return null;
+    const data = isLegacyArray ? raw : payload?.elements;
     if (!Array.isArray(data)) return null;
-    const rawRecords = !Array.isArray(raw) && raw && typeof raw === 'object' ? (raw as Record<string, unknown>).records : [];
-    const usedRecordIds = new Set<string>();
-    let recordFallbackIndex = 0;
-    const records: ExperimentRecord[] = Array.isArray(rawRecords)
-      ? rawRecords.flatMap((r): ExperimentRecord[] => {
-          if (!r || typeof r !== 'object') return [];
-          const rec = r as Record<string, unknown>;
-          if (typeof rec.id !== 'string' || rec.id.length === 0 ||
-              !isFiniteNumber(rec.u) || (rec.v !== null && !isFiniteNumber(rec.v)) ||
-              typeof rec.description !== 'string' || typeof rec.receivable !== 'boolean' ||
-              typeof rec.observation !== 'string') return [];
-          let recordId = rec.id.slice(0, 100);
-          if (usedRecordIds.has(recordId)) {
-            do {
-              recordFallbackIndex += 1;
-              recordId = `r-safe-${recordFallbackIndex}`;
-            } while (usedRecordIds.has(recordId));
-          }
-          usedRecordIds.add(recordId);
-          return [{
-            id: recordId,
-            u: Math.max(-RECORD_VALUE_LIMIT, Math.min(RECORD_VALUE_LIMIT, rec.u)),
-            v: rec.v === null
-              ? null
-              : Math.max(-RECORD_VALUE_LIMIT, Math.min(RECORD_VALUE_LIMIT, rec.v as number)),
-            description: rec.description.slice(0, 500),
-            receivable: rec.receivable,
-            observation: rec.observation.slice(0, 1000),
-          }];
-        })
-      : [];
-    return { version: 2, elements: sanitizeSceneData(data), records };
+    if (data.some((item) => {
+      if (!item || typeof item !== 'object') return false;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.kind !== 'string' || !KNOWN_KINDS.has(rec.kind)) return false;
+      const pos = rec.pos;
+      return Array.isArray(pos) && pos.length >= 2 &&
+        isFiniteNumber(pos[0]) && isFiniteNumber(pos[1]) &&
+        (Math.abs(pos[0]) > POSITION_LIMIT || Math.abs(pos[1]) > POSITION_LIMIT);
+    })) return null;
+    const elements = sanitizeSceneData(data);
+    if (data.length > 0 && elements.length === 0) return null;
+    const records = sanitizeRecords(payload?.records);
+    const activePreset = typeof payload?.activePreset === 'string' && payload.activePreset.length <= 40
+      ? payload.activePreset
+      : undefined;
+    return { version: 2, elements, records, activePreset };
   } catch {
     return null;
   }

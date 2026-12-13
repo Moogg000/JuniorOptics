@@ -161,21 +161,22 @@ export function createElementNode(el: OpticalElement, s: number): SVGGElement {
     case 'parallel-source': {
       const n = p.rays ?? 7;
       const spacing = p.spacing ?? 1.5;
+      const theta = ((p.angle ?? 0) * Math.PI) / 180;
       for (let i = 0; i < n; i++) {
         const off = (i - (n - 1) / 2) * spacing;
-        const cx = Math.sin(el.rotation) * off * s;
-        const cy = -Math.cos(el.rotation) * off * s;
+        const cx = -Math.sin(theta) * off * s;
+        const cy = -Math.cos(theta) * off * s;
         g.appendChild(node('line', {
           class: 'ray-hint',
-          x1: `${cx - Math.cos(el.rotation) * 1.5 * s}`, y1: `${cy + Math.sin(el.rotation) * 1.5 * s}`,
-          x2: `${cx + Math.cos(el.rotation) * 1.5 * s}`, y2: `${cy - Math.sin(el.rotation) * 1.5 * s}`,
+          x1: `${cx - Math.cos(theta) * 1.5 * s}`, y1: `${cy + Math.sin(theta) * 1.5 * s}`,
+          x2: `${cx + Math.cos(theta) * 1.5 * s}`, y2: `${cy - Math.sin(theta) * 1.5 * s}`,
         }));
       }
       // 光源体（短粗横条）
       g.appendChild(node('line', {
         class: 'source-bar',
-        x1: `${-Math.sin(el.rotation) * 1.2 * s}`, y1: `${Math.cos(el.rotation) * 1.2 * s}`,
-        x2: `${Math.sin(el.rotation) * 1.2 * s}`, y2: `${-Math.cos(el.rotation) * 1.2 * s}`,
+        x1: `${-Math.sin(theta) * 1.2 * s}`, y1: `${-Math.cos(theta) * 1.2 * s}`,
+        x2: `${Math.sin(theta) * 1.2 * s}`, y2: `${Math.cos(theta) * 1.2 * s}`,
       }));
       break;
     }

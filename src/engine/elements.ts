@@ -2,7 +2,8 @@
 import {
   Vec2, add, sub, scale, dot, length, normalize, rotate, perp,
 } from './vector.js';
-import type { Ray, Segment } from './ray.js';
+import { geometryRayId } from './ray.js';
+import type { Ray, ScreenRayHit, Segment } from './ray.js';
 import { refractiveIndex, REPRESENTATIVE_WAVELENGTHS } from './dispersion.js';
 
 export type LensKind = 'convex-lens' | 'concave-lens' | 'plano-convex' | 'plano-concave';
@@ -12,6 +13,14 @@ export type ElementKind =
   | 'point-source' | 'fan-source' | 'parallel-source' | 'f-source' | 'screen';
 
 export type ElementParams = Record<string, number>;
+export const MAX_PARAXIAL_ANGLE_DEG = 10;
+export const MAX_PARAXIAL_MARGINAL_ANGLE_DEG = 15;
+export const MAX_PARAXIAL_MARGINAL_SLOPE = Math.tan((MAX_PARAXIAL_MARGINAL_ANGLE_DEG * Math.PI) / 180);
+
+export function maxLensAperture(focalLength: number): number {
+  const max = Math.min(12, Math.abs(focalLength) * MAX_PARAXIAL_MARGINAL_SLOPE * 2);
+  return Math.max(1, Math.floor(max * 2) / 2);
+}
 
 export interface OpticalElement {
   id: string;
@@ -35,6 +44,37 @@ export interface PropagationResult {
   rays: Ray[];
   /** 命中的光屏点（用于实像高亮） */
   screenHits?: Vec2[];
+}
+
+export interface ScreenHitStatistics {
+  uniqueCount: number;
+  centroid: Vec2;
+  spread: number;
+  focused: boolean;
+}
+
+/** 把同一几何光线的多波长命中合并后，估计光屏上的光斑集中度。 */
+export function screenHitStatistics(screen: OpticalElement, hits: ScreenRayHit[]): ScreenHitStatistics {
+  const rayIds = new Set(hits.map((hit) => hit.rayId));
+  const points = hits.map((hit) => hit.point);
+  if (points.length === 0) {
+    return { uniqueCount: 0, centroid: { ...screen.position }, spread: Infinity, focused: false };
+  }
+  const centroid = points.reduce(
+    (sum, point) => ({ x: sum.x + point.x / points.length, y: sum.y + point.y / points.length }),
+    { x: 0, y: 0 },
+  );
+  const localYs = points.map((point) => worldToLocal(screen, point).y);
+  const meanY = localYs.reduce((sum, y) => sum + y, 0) / localYs.length;
+  const spread = Math.sqrt(localYs.reduce((sum, y) => sum + (y - meanY) ** 2, 0) / localYs.length);
+  const range = Math.max(...localYs) - Math.min(...localYs);
+  const tolerance = Math.max(0.15, Math.min(0.4, (screen.params.W ?? 10) * 0.04));
+  return {
+    uniqueCount: rayIds.size,
+    centroid,
+    spread,
+    focused: rayIds.size >= 3 && spread <= tolerance && range <= tolerance * 2,
+  };
 }
 
 /* ---------- F 光源形状 ---------- */
@@ -245,7 +285,12 @@ function seg(a: Vec2, b: Vec2, ray: Ray): Segment {
 }
 
 function nextRay(origin: Vec2, dir: Vec2, ray: Ray): Ray {
-  return { origin, dir, wavelength: ray.wavelength, intensity: ray.intensity * 0.995, depth: ray.depth + 1 };
+  return {
+    sourceId: ray.sourceId,
+    rayId: ray.rayId,
+    origin, dir, wavelength: ray.wavelength,
+    intensity: ray.intensity * 0.995, depth: ray.depth + 1,
+  };
 }
 
 const MEDIUM_BOUNDARY_EPS = 1e-5;
@@ -263,12 +308,20 @@ export function propagate(el: OpticalElement, ray: Ray, hit: Hit): PropagationRe
   const segments: Segment[] = [];
   const rays: Ray[] = [];
 
-  // 薄透镜：在透镜平面处按 Δθ = -y/f 偏折
+  // 薄透镜一阶传递：出射斜率 = 入射斜率 - y/f。
+  // 使用斜率可避免把大偏折量直接近似成弧度。
   if (el.kind === 'convex-lens' || el.kind === 'concave-lens' ||
       el.kind === 'plano-convex' || el.kind === 'plano-concave') {
     const f = p.f ?? 10;
     const y = hit.localPoint.y;
-    const dLocal = rotate(localD, -y / f);
+    if (Math.abs(localD.x) < 1e-12 || Math.abs(f) < 1e-12) {
+      segments.push(seg(ray.origin, entry, ray));
+      rays.push(nextRay(entry, localD, ray));
+      return { segments, rays };
+    }
+    const direction = Math.sign(localD.x);
+    const slope = localD.y / localD.x - direction * y / f;
+    const dLocal = normalize({ x: direction, y: direction * slope });
     segments.push(seg(ray.origin, entry, ray));
     rays.push(nextRay(entry, dirToWorld(el, dLocal), ray));
     return { segments, rays };
@@ -454,32 +507,42 @@ export function prismDeviation(el: OpticalElement, ray: Ray): number | null {
   return (Math.acos(cos) * 180) / Math.PI;
 }
 /* ---------- 光源发射 ---------- */
-export function emitRays(el: OpticalElement): Ray[] {
+export function emitRays(
+  el: OpticalElement,
+  emissionAngle = el.rotation,
+): Ray[] {
   const rays: Ray[] = [];
   const p = el.params;
   const white = !p.wavelength || p.wavelength <= 0;
   const wavelengths = white ? REPRESENTATIVE_WAVELENGTHS : [p.wavelength];
+  const pushRay = (index: number, origin: Vec2, dir: Vec2, wavelength: number): void => {
+    rays.push({
+      sourceId: el.id,
+      rayId: geometryRayId(el.id, index),
+      origin,
+      dir,
+      wavelength,
+      intensity: 1,
+      depth: 0,
+    });
+  };
 
   if (el.kind === 'point-source') {
     // 点光源：只有一条射线，方向由旋转角决定
-    const dir = { x: Math.cos(el.rotation), y: Math.sin(el.rotation) };
-    for (const w of wavelengths) {
-      rays.push({ origin: { ...el.position }, dir, wavelength: w, intensity: 1, depth: 0 });
-    }
+    const dir = { x: Math.cos(emissionAngle), y: Math.sin(emissionAngle) };
+    for (const w of wavelengths) pushRay(0, { ...el.position }, dir, w);
     return rays;
   }
 
   if (el.kind === 'fan-source') {
     // 扇形光源：从一点发出的一组扇形光线
     const n = Math.max(2, Math.round(p.rays ?? 16));
-    const spread = ((p.angle ?? 40) * Math.PI) / 180;
+    const spread = (Math.max(5, Math.min(20, p.angle ?? 20)) * Math.PI) / 180;
     for (let i = 0; i < n; i++) {
       const t = n === 1 ? 0.5 : i / (n - 1);
       const theta = el.rotation + (t - 0.5) * spread;
       const dir = { x: Math.cos(theta), y: Math.sin(theta) };
-      for (const w of wavelengths) {
-        rays.push({ origin: { ...el.position }, dir, wavelength: w, intensity: 1, depth: 0 });
-      }
+      for (const w of wavelengths) pushRay(i, { ...el.position }, dir, w);
     }
     return rays;
   }
@@ -487,15 +550,14 @@ export function emitRays(el: OpticalElement): Ray[] {
   if (el.kind === 'parallel-source') {
     const n = Math.max(2, Math.round(p.rays ?? 7));
     const spacing = p.spacing ?? 1.5;
-    const theta = el.rotation;
+    const angle = Math.max(-MAX_PARAXIAL_ANGLE_DEG, Math.min(MAX_PARAXIAL_ANGLE_DEG, p.angle ?? 0));
+    const theta = emissionAngle + (angle * Math.PI) / 180;
     const dir = { x: Math.cos(theta), y: Math.sin(theta) };
     const nrm = perp(dir);
     for (let i = 0; i < n; i++) {
       const off = (i - (n - 1) / 2) * spacing;
       const origin = add(el.position, scale(nrm, off));
-      for (const w of wavelengths) {
-        rays.push({ origin, dir, wavelength: w, intensity: 1, depth: 0 });
-      }
+      for (const w of wavelengths) pushRay(i, origin, dir, w);
     }
     return rays;
   }
@@ -504,11 +566,10 @@ export function emitRays(el: OpticalElement): Ray[] {
     // F 光源：从 5 个关键顶点各发 1 条平行光，透镜后会聚成 F 的像
     const h = p.height ?? 4;
     const fs = h / 4; // F_SOURCE_POINTS 按 h=4 定义
-    const dir = { x: Math.cos(el.rotation), y: Math.sin(el.rotation) };
-    const w = p.wavelength && p.wavelength > 0 ? p.wavelength : 550;
-    for (const pt of F_SOURCE_POINTS) {
+    const dir = { x: Math.cos(emissionAngle), y: Math.sin(emissionAngle) };
+    for (const [i, pt] of F_SOURCE_POINTS.entries()) {
       const origin = add(el.position, rotate({ x: pt.x * fs, y: pt.y * fs }, el.rotation));
-      rays.push({ origin, dir, wavelength: w, intensity: 1, depth: 0 });
+      for (const w of wavelengths) pushRay(i, origin, dir, w);
     }
     return rays;
   }
@@ -526,20 +587,20 @@ export interface ElementDef {
 
 export const ELEMENT_DEFS: Record<Exclude<ElementKind, 'point-source' | 'fan-source' | 'parallel-source' | 'f-source'>, ElementDef> = {
   'convex-lens': {
-    label: '凸透镜', defaults: { f: 10, D: 6, n: 1.5 },
-    params: { f: { label: '焦距 f (cm)', min: 2, max: 30, step: 0.5 }, D: { label: '口径 D (cm)', min: 2, max: 12, step: 0.5 } },
+    label: '凸透镜', defaults: { f: 10, D: 5, n: 1.5 },
+    params: { f: { label: '焦距 f (cm)', min: 2, max: 30, step: 0.5 }, D: { label: '口径 D (cm)', min: 1, max: 12, step: 0.5 } },
   },
   'concave-lens': {
-    label: '凹透镜', defaults: { f: -10, D: 6, n: 1.5 },
-    params: { f: { label: '焦距 f (cm)', min: -30, max: -2, step: 0.5 }, D: { label: '口径 D (cm)', min: 2, max: 12, step: 0.5 } },
+    label: '凹透镜', defaults: { f: -10, D: 5, n: 1.5 },
+    params: { f: { label: '焦距 f (cm)', min: -30, max: -2, step: 0.5 }, D: { label: '口径 D (cm)', min: 1, max: 12, step: 0.5 } },
   },
   'plano-convex': {
     label: '平凸透镜', defaults: { f: 12, D: 6, n: 1.5 },
-    params: { f: { label: '焦距 f (cm)', min: 2, max: 30, step: 0.5 }, D: { label: '口径 D (cm)', min: 2, max: 12, step: 0.5 } },
+    params: { f: { label: '焦距 f (cm)', min: 2, max: 30, step: 0.5 }, D: { label: '口径 D (cm)', min: 1, max: 12, step: 0.5 } },
   },
   'plano-concave': {
     label: '平凹透镜', defaults: { f: -12, D: 6, n: 1.5 },
-    params: { f: { label: '焦距 f (cm)', min: -30, max: -2, step: 0.5 }, D: { label: '口径 D (cm)', min: 2, max: 12, step: 0.5 } },
+    params: { f: { label: '焦距 f (cm)', min: -30, max: -2, step: 0.5 }, D: { label: '口径 D (cm)', min: 1, max: 12, step: 0.5 } },
   },
   'plane-mirror': {
     label: '平面镜', defaults: { L: 8 },
@@ -575,32 +636,32 @@ export const SOURCE_DEFS: Record<'point-source' | 'fan-source' | 'parallel-sourc
   'point-source': {
     label: '点光源', defaults: { wavelength: 0 },
     params: {
-      wavelength: { label: '波长 (nm，0=白光)', min: 0, max: 700, step: 10 },
+      wavelength: { label: '波长 (nm，0=白光)', min: 0, max: 780, step: 10 },
     },
   },
   'fan-source': {
-    label: '扇形光源', defaults: { wavelength: 0, rays: 16, angle: 40 },
+    label: '扇形光源', defaults: { wavelength: 0, rays: 16, angle: 20 },
     params: {
-      wavelength: { label: '波长 (nm，0=白光)', min: 0, max: 700, step: 10 },
+      wavelength: { label: '波长 (nm，0=白光)', min: 0, max: 780, step: 10 },
       rays: { label: '光线数', min: 2, max: 40, step: 1 },
-      angle: { label: '张角 (°)', min: 5, max: 360, step: 5 },
+      angle: { label: '张角 (°)', min: 5, max: 20, step: 5 },
     },
   },
   'parallel-source': {
     label: '平行光源', defaults: { wavelength: 0, rays: 7, spacing: 1.5, angle: 0 },
     params: {
-      wavelength: { label: '波长 (nm，0=白光)', min: 0, max: 700, step: 10 },
+      wavelength: { label: '波长 (nm，0=白光)', min: 0, max: 780, step: 10 },
       rays: { label: '光线数', min: 2, max: 20, step: 1 },
       spacing: { label: '间距 (cm)', min: 0.5, max: 4, step: 0.1 },
-      angle: { label: '角度 (°)', min: -180, max: 180, step: 1 },
+      angle: { label: '角度 (°)', min: -MAX_PARAXIAL_ANGLE_DEG, max: MAX_PARAXIAL_ANGLE_DEG, step: 1 },
     },
   },
   'f-source': {
     label: 'F 光源',
     defaults: { wavelength: 0, height: 4 },
     params: {
-      wavelength: { label: '波长 (nm，0=白光)', min: 0, max: 700, step: 10 },
-      height: { label: '高度 (cm)', min: 2, max: 8, step: 0.5 },
+      wavelength: { label: '波长 (nm，0=白光)', min: 0, max: 780, step: 10 },
+      height: { label: '高度 (cm)', min: 0.5, max: 8, step: 0.5 },
     },
   },
 };

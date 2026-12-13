@@ -1,7 +1,10 @@
 /** 像点计算与初中成像性质描述 */
 import { OpticalElement, LensKind, worldToLocal, localToWorld } from './elements.js';
 import { F_SOURCE_POINTS } from './elements.js';
+import { rotate } from './vector.js';
 import type { Vec2 } from './vector.js';
+import { geometryRayId } from './ray.js';
+import type { ScreenRayHit } from './ray.js';
 
 export interface ImageMarker {
   elementId: string;
@@ -42,13 +45,15 @@ export function computeImages(elements: OpticalElement[]): ImageMarker[] {
     if (isLens(el.kind)) {
       const f = el.params.f ?? 10;
       if (pointSource) {
-        const u = objectDistance(el, pointSource.position);
+        const sourceLocal = worldToLocal(el, pointSource.position);
+        const u = -sourceLocal.x;
         if (u > 1e-6) {
           const v = imageDistance(f, u);
           if (v !== null && Number.isFinite(v)) {
+            const m = -v / u;
             markers.push({
               elementId: el.id,
-              point: axialPoint(el, v),
+              point: localToWorld(el, { x: v, y: m * sourceLocal.y }),
               type: v > 0 ? 'real' : 'virtual',
               label: v > 0 ? '实像' : '虚像',
             });
@@ -68,13 +73,15 @@ export function computeImages(elements: OpticalElement[]): ImageMarker[] {
     } else if ((el.kind === 'concave-mirror' || el.kind === 'convex-mirror') && pointSource) {
       const R = el.params.R ?? 20;
       const f = R / 2;
-      const u = objectDistance(el, pointSource.position);
+      const sourceLocal = worldToLocal(el, pointSource.position);
+      const u = -sourceLocal.x;
       if (u > 1e-6) {
         const v = imageDistance(f, u);
         if (v !== null && Number.isFinite(v)) {
+          const m = -v / u;
           markers.push({
             elementId: el.id,
-            point: axialPoint(el, v),
+            point: localToWorld(el, { x: v, y: m * sourceLocal.y }),
             type: v > 0 ? 'real' : 'virtual',
             label: v > 0 ? '实像' : '虚像',
           });
@@ -105,6 +112,8 @@ export interface FImageResult {
   real: boolean;
   magnification: number;
   inverted: boolean;
+  /** 物体中心对应的像点（透镜局部坐标） */
+  imageCenter: Vec2;
   /** 像的 5 个关键点（局部坐标，cm，已含缩放和翻转） */
   imagePoints: Vec2[];
 }
@@ -115,7 +124,8 @@ export interface FImageResult {
  */
 export function computeFImage(elements: OpticalElement[]): FImageResult {
   const empty: FImageResult = {
-    visible: false, real: false, magnification: 0, inverted: false, imagePoints: [],
+    visible: false, real: false, magnification: 0, inverted: false,
+    imageCenter: { x: 0, y: 0 }, imagePoints: [],
   };
   const fSource = elements.find((e) => e.kind === 'f-source');
   const lens = elements.find((e) => isLens(e.kind));
@@ -130,15 +140,80 @@ export function computeFImage(elements: OpticalElement[]): FImageResult {
   const m = -v / u;
   const h = fSource.params.height ?? 4;
   const fs = h / 4;
+  const imageCenter = { x: v, y: m * worldToLocal(lens, fSource.position).y };
+  const relativeRotation = fSource.rotation - lens.rotation;
+  const imagePoints = F_SOURCE_POINTS.map((pt) => {
+    const offset = rotate({ x: pt.x * fs, y: pt.y * fs }, relativeRotation);
+    return { x: offset.x * Math.abs(m), y: offset.y * m };
+  });
 
   return {
     visible: true,
     real: v > 0,
     magnification: Math.abs(m),
     inverted: m < 0,
-    imagePoints: F_SOURCE_POINTS.map((pt) => ({
-      x: pt.x * fs * Math.abs(m),
-      y: pt.y * fs * m,
-    })),
+    imageCenter,
+    imagePoints,
   };
+}
+
+function fImageScreenGeometry(
+  elements: OpticalElement[],
+  tolerance: number,
+): { screen: OpticalElement; source: OpticalElement; expectedY: number[] } | null {
+  const screen = elements.find((e) => e.kind === 'screen');
+  const lens = elements.find((e) => isLens(e.kind));
+  const source = elements.find((e) => e.kind === 'f-source');
+  const image = computeFImage(elements);
+  if (!screen || !lens || !source || !image.visible || !image.real) return null;
+  if ((lens.params.f ?? 0) <= 0) return null;
+
+  const rotationDelta = screen.rotation - lens.rotation;
+  if (Math.abs(Math.sin(rotationDelta)) > Math.sin((5 * Math.PI) / 180)) return null;
+  const centerWorld = localToWorld(lens, image.imageCenter);
+  const centerOnScreen = worldToLocal(screen, centerWorld);
+  if (Math.abs(centerOnScreen.x) > tolerance || Math.abs(centerOnScreen.y) > tolerance) return null;
+
+  const halfWidth = (screen.params.W ?? 10) / 2;
+  const expectedY = image.imagePoints.map((point) => {
+    const world = localToWorld(lens, {
+      x: image.imageCenter.x + point.x,
+      y: image.imageCenter.y + point.y,
+    });
+    return worldToLocal(screen, world).y;
+  });
+  if (expectedY.some((y) => Math.abs(y) > halfWidth)) return null;
+  return { screen, source, expectedY };
+}
+
+/** 判断理论 F 像几何上是否落在光屏范围内，不验证透镜口径裁切。 */
+export function fImageFitsScreen(elements: OpticalElement[], tolerance = 0.8): boolean {
+  return fImageScreenGeometry(elements, tolerance) !== null;
+}
+
+/** 判断 F 像是否落在光屏上，且五个关键点均有真实光线命中。 */
+export function screenCapturesFImage(
+  elements: OpticalElement[],
+  screenHitsBySource: Map<string, Map<string, ScreenRayHit[]>>,
+  tolerance = 0.8,
+): boolean {
+  const geometry = fImageScreenGeometry(elements, tolerance);
+  if (!geometry) return false;
+  const { screen, source, expectedY } = geometry;
+
+  const hits = screenHitsBySource.get(screen.id)?.get(source.id) ?? [];
+  const hitsByRayId = new Map<string, ScreenRayHit[]>();
+  for (const hit of hits) {
+    const rayHits = hitsByRayId.get(hit.rayId) ?? [];
+    rayHits.push(hit);
+    hitsByRayId.set(hit.rayId, rayHits);
+  }
+  if (hitsByRayId.size < expectedY.length) return false;
+  return expectedY.every((y, index) => {
+    const rayHits = hitsByRayId.get(geometryRayId(source.id, index));
+    return rayHits?.some(({ point }) => {
+      const localHit = worldToLocal(screen, point);
+      return Math.abs(localHit.x) <= 1e-6 && Math.abs(localHit.y - y) <= tolerance;
+    }) ?? false;
+  });
 }

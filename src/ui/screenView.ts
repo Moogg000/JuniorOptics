@@ -1,4 +1,4 @@
-/** 屏上成像预览：F 光源经透镜后的像（教学演示，非物理精确渲染） */
+/** F 像轮廓的屏幕正视预览；侧视光屏命中仍由追迹结果单独显示。 */
 import type { OpticalElement, ElementKind } from '../engine/elements.js';
 import { F_SOURCE_EDGES, worldToLocal } from '../engine/elements.js';
 import { computeFImage } from '../engine/image.js';
@@ -26,6 +26,7 @@ export function renderScreenView(
   infoEl: HTMLElement,
   toggleBtn: HTMLButtonElement,
   elements: OpticalElement[],
+  captured: boolean,
 ): void {
   const data: FImageResult = computeFImage(elements);
 
@@ -73,8 +74,12 @@ export function renderScreenView(
 
   // 清空并重绘
   while (svg.firstChild) svg.removeChild(svg.firstChild);
+  svg.appendChild(svgNode('rect', {
+    x: '10', y: '10', width: String(PANEL_W - 20), height: String(PANEL_H - 20),
+    rx: '2', class: 'sv-screen',
+  }));
   svg.appendChild(svgNode('line', {
-    x1: '8', y1: String(cy), x2: String(PANEL_W - 8), y2: String(cy),
+    x1: '12', y1: String(cy), x2: String(PANEL_W - 12), y2: String(cy),
     class: 'sv-axis',
   }));
 
@@ -85,14 +90,14 @@ export function renderScreenView(
   }
   svg.appendChild(svgNode('path', {
     d, fill: 'none',
-    class: `sv-f ${data.real ? 'sv-real' : 'sv-virtual'}`,
+    class: `sv-f ${captured ? 'sv-captured' : 'sv-theoretical'}`,
   }));
 
   // 像点标记
   for (const pt of px) {
     svg.appendChild(svgNode('circle', {
       cx: pt.x.toFixed(1), cy: pt.y.toFixed(1), r: '2',
-      class: `sv-dot ${data.real ? 'sv-real' : 'sv-virtual'}`,
+      class: `sv-dot ${captured ? 'sv-captured' : 'sv-theoretical'}`,
     }));
   }
 
@@ -100,10 +105,13 @@ export function renderScreenView(
   const m = data.magnification;
   const sizeText = m > 1.02 ? '放大' : m < 0.98 ? '缩小' : '等大';
   const dirText = data.inverted ? '倒立' : '正立';
-  const typeText = data.real ? '实像' : '虚像';
+  const statusText = captured
+    ? '屏上实像（五条独立光线均命中）'
+    : data.real ? '理论实像（当前光屏未捕获）' : '理论虚像（光屏不可接收）';
   infoEl.innerHTML =
-    `<span class="sv-desc">${dirText}、${sizeText}的${typeText}</span>` +
-    `<span class="sv-mag">m = ${m.toFixed(2)}×</span>`;
+    `<span class="sv-desc">${statusText}</span>` +
+    `<span class="sv-mag">${dirText}、${sizeText} · m = ${m.toFixed(2)}×</span>` +
+    '<small class="sv-note">F 轮廓为屏幕正视预览；侧视光屏仅绘制真实命中点。</small>';
 
   // 切换按钮
   toggleBtn.disabled = false;

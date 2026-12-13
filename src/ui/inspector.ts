@@ -4,10 +4,11 @@ import 'katex/dist/katex.min.css';
 import type { ElementKind, OpticalElement, ParamMeta } from '../engine/elements.js';
 import {
   ELEMENT_DEFS, SOURCE_DEFS, elementLabel, emitRays, refractionReading, prismDeviation,
+  maxLensAperture,
 } from '../engine/elements.js';
 import type { RefractionReading } from '../engine/elements.js';
 import type { ImageMarker } from '../engine/image.js';
-import type { Vec2 } from '../engine/vector.js';
+import type { ScreenRayHit } from '../engine/ray.js';
 import {
   isLens, objectDistance, imageDistance, lensImageDescription,
 } from '../engine/image.js';
@@ -32,8 +33,17 @@ export function renderInspector(
   const sliders = Object.entries(el.params).map(([key, val]) => {
     const m = meta[key];
     if (!m) return '';
+    if (key === 'wavelength') {
+      return `<label class="slider"><span>波长</span>
+        <select data-key="__wavelength-mode" aria-label="光源波长模式">
+          <option value="white">白光</option><option value="mono">单色光</option>
+        </select>
+        <input type="range" data-key="wavelength" min="380" max="780" step="1" value="${val >= 380 ? val : 550}" ${val > 0 ? '' : 'disabled'} />
+        <em>${val > 0 ? `${val} nm` : '白光'}</em></label>`;
+    }
+    const max = key === 'D' && isLens(el.kind) ? Math.min(m.max, maxLensAperture(el.params.f ?? 10)) : m.max;
     return `<label class="slider"><span>${m.label}</span>
-      <input type="range" data-key="${key}" min="${m.min}" max="${m.max}" step="${m.step}" value="${val}" />
+      <input type="range" data-key="${key}" min="${m.min}" max="${max}" step="${m.step}" value="${Math.min(val, max)}" />
       <em>${val}</em></label>`;
   }).join('');
 
@@ -59,8 +69,20 @@ export function renderInspector(
       const key = elInput.dataset.key;
       if (!key) return;
       const val = Number(elInput.value);
+      if (key === 'f' && isLens(el.kind)) {
+        const aperture = container.querySelector<HTMLInputElement>('input[data-key="D"]');
+        const maxD = Math.min(meta.D?.max ?? 12, maxLensAperture(val));
+        if (aperture) {
+          aperture.max = String(maxD);
+          if (Number(aperture.value) > maxD) {
+            aperture.value = String(maxD);
+            const apertureValue = aperture.parentElement?.querySelector('em');
+            if (apertureValue) apertureValue.textContent = String(maxD);
+          }
+        }
+      }
       const em = elInput.parentElement?.querySelector('em');
-      if (em) em.textContent = key === '__rotation' ? `${val}°` : String(val);
+      if (em) em.textContent = key === '__rotation' ? `${val}°` : key === 'wavelength' ? `${val} nm` : String(val);
       if (key === '__rotation') onRotation(val);
       else onParam(key, val);
     });
@@ -80,6 +102,25 @@ export function renderInspector(
       else if (key) onParamEnd?.(key);
     });
   });
+
+  const wavelengthMode = container.querySelector<HTMLSelectElement>('[data-key="__wavelength-mode"]');
+  const wavelengthRange = container.querySelector<HTMLInputElement>('input[data-key="wavelength"]');
+  if (wavelengthMode && wavelengthRange) {
+    wavelengthMode.value = (el.params.wavelength ?? 0) > 0 ? 'mono' : 'white';
+    wavelengthMode.addEventListener('change', () => {
+      const white = wavelengthMode.value === 'white';
+      const wavelength = white
+        ? 0
+        : (el.params.wavelength ?? 0) >= 380 ? el.params.wavelength! : 550;
+      onParamStart?.('wavelength');
+      onParam('wavelength', wavelength);
+      onParamEnd?.('wavelength');
+      wavelengthRange.disabled = white;
+      wavelengthRange.value = String(wavelength || 550);
+      const value = wavelengthRange.parentElement?.querySelector('em');
+      if (value) value.textContent = white ? '白光' : `${wavelength} nm`;
+    });
+  }
 
   container.querySelector('#delete-el')?.addEventListener('click', onDelete);
 }
@@ -131,7 +172,7 @@ function renderMath(container: HTMLElement): void {
   });
 }
 
-export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], images: ImageMarker[], screenHits?: Map<string, Vec2[]>): string {
+export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], images: ImageMarker[], screenHits?: Map<string, ScreenRayHit[]>): string {
   const p = el.params;
   // 点光源与扇形光源都从一点发光，成像计算一视同仁（与 computeImages 保持一致）
   const pointSource = elements.find((e) => e.kind === 'point-source' || e.kind === 'fan-source' || e.kind === 'f-source');
@@ -239,13 +280,13 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
   if (el.kind === 'parallel-source') {
     const w = p.wavelength ?? 0;
     return `<div>波长：${w > 0 ? `${fmt(w)} nm（单色光）` : '白光'}</div>
-      <div>光线数：${fmt(p.rays ?? 7)}，间距 ${fmt(p.spacing ?? 1.5)} cm</div>`;
+      <div>光线数：${fmt(p.rays ?? 7)}，间距 ${fmt(p.spacing ?? 1.5)} cm，方向 ${fmt((p.angle ?? 0) + (el.rotation * 180) / Math.PI)}°</div>`;
   }
 
   if (el.kind === 'f-source') {
     const w = p.wavelength ?? 0;
     return `<div>F 光源：从 5 个关键顶点各发 1 条光线，用于研究像的方向和大小。</div>
-      <div>波长：${w > 0 ? `${fmt(w)} nm（单色光）` : '默认绿色 (550 nm)'}</div>
+      <div>波长：${w > 0 ? `${fmt(w)} nm（单色光）` : '白光（多个代表波长）'}</div>
       <div>高度：${fmt(p.height ?? 4)} cm</div>`;
   }
 
@@ -253,9 +294,10 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
     const hits = screenHits?.get(el.id) ?? [];
     let html = `<div>光屏宽度 ${fmt(p.W ?? 10)} cm</div>`;
     if (hits.length > 0) {
-      const cx = hits.reduce((a, b) => a + b.x, 0) / hits.length;
-      const cy = hits.reduce((a, b) => a + b.y, 0) / hits.length;
-      html += `<div>接收到 ${hits.length} 条光线</div><div class="conclusion">像的位置约 (${fmt(cx)}, ${fmt(cy)}) cm</div>`;
+      const cx = hits.reduce((sum, hit) => sum + hit.point.x, 0) / hits.length;
+      const cy = hits.reduce((sum, hit) => sum + hit.point.y, 0) / hits.length;
+      const rayCount = new Set(hits.map((hit) => hit.rayId)).size;
+      html += `<div>接收到 ${rayCount} 条独立几何光线（${hits.length} 个波长命中）</div><div class="conclusion">像的位置约 (${fmt(cx)}, ${fmt(cy)}) cm</div>`;
     } else {
       html += '<p class="hint">移动光屏承接实像，命中点会高亮。</p>';
     }
@@ -265,7 +307,7 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
   return '';
 }
 
-export function renderCalc(container: HTMLElement, el: OpticalElement | null, elements: OpticalElement[], images: ImageMarker[], screenHits?: Map<string, Vec2[]>): void {
+export function renderCalc(container: HTMLElement, el: OpticalElement | null, elements: OpticalElement[], images: ImageMarker[], screenHits?: Map<string, ScreenRayHit[]>): void {
   if (!el) {
     container.innerHTML = '<p class="hint">选中工作台中的元件，查看计算过程。</p>';
     return;

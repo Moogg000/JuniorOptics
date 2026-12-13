@@ -7,7 +7,7 @@ export default defineConfig({
   reporter: 'list',
   snapshotPathTemplate: '{testDir}/{testFilePath}-snapshots/{arg}{ext}',
   use: {
-    baseURL: 'http://127.0.0.1:4173/JuniorOptics/',
+    baseURL: 'http://127.0.0.1:4173/',
     viewport: { width: 1280, height: 800 },
     screenshot: 'only-on-failure',
     // 本机可指定系统 Edge；CI 默认使用 Playwright 安装的 Chromium。
@@ -16,7 +16,7 @@ export default defineConfig({
   },
   webServer: {
     command: 'npm run preview -- --host 127.0.0.1',
-    url: 'http://127.0.0.1:4173/JuniorOptics/',
+    url: 'http://127.0.0.1:4173/',
     reuseExistingServer: !process.env.CI,
   },
 });

@@ -68,6 +68,63 @@ test('工具库按钮支持键盘 Enter/Space 放置模式', async ({ page }) =>
   await expect(page.locator('#snap-hint')).toContainText('放置模式');
 });
 
+test('点光源只显示光源点，不绘制发光提示线', async ({ page }) => {
+  await page.goto(`/#config=${sceneCode({
+    version: 2,
+    elements: [{ kind: 'point-source', pos: [-10, 0], rot: 0, params: { wavelength: 550 } }],
+  })}`);
+  const source = page.locator('#elements .element-point-source');
+  await expect(source.locator('.source-body')).toHaveCount(1);
+  await expect(source.locator('.ray-hint, .source-ring')).toHaveCount(0);
+});
+
+test('物体位于透镜右侧时不显示虚假的成像公式结论', async ({ page }) => {
+  await page.goto(`/#config=${sceneCode({
+    version: 2,
+    elements: [
+      { kind: 'point-source', pos: [5, 0], rot: Math.PI, params: { wavelength: 550 } },
+      { kind: 'convex-lens', pos: [0, 0], rot: 0, params: { f: 10, D: 6 } },
+    ],
+  })}`);
+  await page.locator('#elements .element-convex-lens').click();
+  await page.getByRole('tab', { name: '推导' }).click();
+  await expect(page.locator('#calc')).toContainText('物体位于透镜右侧');
+  await expect(page.locator('#calc [data-tex]')).toHaveCount(0);
+});
+
+test('Shift 拖动元件时临时关闭主光轴吸附', async ({ page }) => {
+  const code = sceneCode({
+    version: 2,
+    elements: [{ id: 'screen', kind: 'screen', pos: [0, 4], rot: 0, params: { W: 10 } }],
+  });
+  await page.goto(`/#config=${code}`);
+  let box = await page.locator('#elements .element-screen').boundingBox();
+  expect(box).not.toBeNull();
+  if (!box) return;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 75, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('#elements .element-screen')).toHaveAttribute('transform', /translate\(400\.00 300\.00\)/);
+
+  await page.goto(`/#config=${code}`);
+  box = await page.locator('#elements .element-screen').boundingBox();
+  expect(box).not.toBeNull();
+  if (!box) return;
+  await page.keyboard.down('Shift');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 75, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  const y = await page.locator('#elements .element-screen').evaluate((element) => {
+    const match = /translate\(400\.00 ([\d.]+)\)/.exec(element.getAttribute('transform') ?? '');
+    return match ? Number(match[1]) : NaN;
+  });
+  expect(y).toBeGreaterThan(290);
+  expect(y).toBeLessThan(300);
+});
+
 test('凸凹透镜切换立即刷新类型和参数符号', async ({ page }) => {
   await page.getByRole('button', { name: '凸透镜成像' }).click();
   await page.getByRole('tab', { name: '成像' }).click();
@@ -224,6 +281,33 @@ test('自由空场景和活动预设可以通过分享链接恢复', async ({ pa
   await expect(page.locator('#task-card')).toContainText('三棱镜色散');
   await page.getByRole('tab', { name: '记录' }).click();
   await expect(page.locator('.record input')).toHaveValue('空场景记录');
+});
+
+test('hashchange 前进后退会完整替换工作台和记录', async ({ page }) => {
+  const first = sceneCode({
+    version: 2,
+    activePreset: 'mirror',
+    elements: [{ id: 'first-screen', kind: 'screen', pos: [8, 0], rot: 0, params: { W: 10 } }],
+    records: [{ id: 'first-record', u: 10, v: 10, description: '首场景', receivable: true, observation: '' }],
+  });
+  const second = sceneCode({
+    version: 2,
+    activePreset: 'prism',
+    elements: [{ id: 'second-lens', kind: 'convex-lens', pos: [0, 0], rot: 0, params: { f: 8, D: 6 } }],
+    records: [],
+  });
+  await page.goto(`/#config=${first}`);
+  await expect(page.locator('#elements .element')).toHaveCount(1);
+  await page.evaluate((hash) => { location.hash = hash; }, `#config=${second}`);
+  await expect(page.locator('#elements .element-convex-lens')).toHaveCount(1);
+  await expect(page.locator('#elements .element-screen')).toHaveCount(0);
+  await expect(page.locator('#task-card')).toContainText('三棱镜色散');
+  await page.goBack();
+  await expect(page.locator('#elements .element-screen')).toHaveCount(1);
+  await expect(page.locator('#elements .element-convex-lens')).toHaveCount(0);
+  await page.getByRole('tab', { name: '记录' }).click();
+  await expect(page.locator('.record')).toHaveCount(1);
+  await expect(page.locator('.record')).toContainText('首场景');
 });
 
 test('偏轴或旋转光屏、凹透镜不会误报清晰或完成', async ({ page }) => {
@@ -462,7 +546,7 @@ test('分享链接中 f=2 cm 的孔径解析值与滑块边界一致', async ({ 
 
 test('f=2 cm 最小口径下 F 光屏任务可达且裁切状态有提示', async ({ page }) => {
   const elements = (height: number) => [
-    { id: 'short-f', kind: 'f-source', pos: [-4, 0], rot: Math.PI / 4, params: { height, wavelength: 0 } },
+    { id: 'short-f', kind: 'f-source', pos: [-4, 0], rot: 0, params: { height, wavelength: 0 } },
     { id: 'short-lens', kind: 'convex-lens', pos: [0, 0], rot: 0, params: { f: 2, D: 1 } },
     { id: 'short-screen', kind: 'screen', pos: [4, 0], rot: 0, params: { W: 4 } },
   ];
@@ -489,6 +573,22 @@ test('f=2 cm 最小口径下 F 光屏任务可达且裁切状态有提示', asyn
   await expect(page.locator('#screen-view-svg .sv-f.sv-captured')).toHaveCount(0);
   await expect(page.locator('#screen-view-svg .sv-f.sv-theoretical')).toHaveCount(1);
   await expect(page.locator('#screen-view-info')).toContainText('理论实像（当前光屏未捕获）');
+});
+
+test('实验记录只在来源光线实际命中光屏时标记可承接', async ({ page }) => {
+  const elements = (screenY: number | null) => [
+    { id: 'source', kind: 'point-source', pos: [-20, 0], rot: 0, params: { wavelength: 550 } },
+    { id: 'lens', kind: 'convex-lens', pos: [0, 0], rot: 0, params: { f: 10, D: 6 } },
+    ...(screenY === null ? [] : [
+      { id: 'screen', kind: 'screen', pos: [20, screenY], rot: 0, params: { W: 10 } },
+    ]),
+  ];
+  for (const [screenY, expected] of [[0, '可承接'], [100, '不可承接'], [null, '不可承接']] as const) {
+    await page.goto(`/#config=${sceneCode({ version: 2, elements: elements(screenY) })}`);
+    await page.getByRole('tab', { name: '记录' }).click();
+    await page.getByRole('button', { name: '记录当前' }).click();
+    await expect(page.locator('.record')).toContainText(expected);
+  }
 });
 
 test('元件达到上限后新增失败会保留容量提示', async ({ page }) => {

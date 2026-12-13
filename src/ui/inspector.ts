@@ -184,6 +184,10 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
     const f = p.f ?? 10;
     if (pointSource) {
       const u = objectDistance(el, pointSource.position);
+      if (u <= 1e-6) {
+        return `<div>物距 u = ${fmt(u)} cm</div>
+          <div class="conclusion">${lensImageDescription(f, u)}</div>`;
+      }
       if (u > 1e-6) {
         const v = imageDistance(f, u);
         const desc = lensImageDescription(f, u);

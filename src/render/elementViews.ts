@@ -126,20 +126,7 @@ export function createElementNode(el: OpticalElement, s: number): SVGGElement {
       break;
     }
     case 'point-source': {
-      const spread = (p.angle ?? 120) * Math.PI / 180;
-      const n = 8;
-      for (let i = 0; i < n; i++) {
-        const t = i / (n - 1);
-        const a = (t - 0.5) * spread;
-        const r = 2.2 * s;
-        g.appendChild(node('line', {
-          class: 'ray-hint',
-          x1: `${Math.cos(a) * 0.55 * s}`, y1: `${-Math.sin(a) * 0.55 * s}`,
-          x2: `${Math.cos(a) * r}`, y2: `${-Math.sin(a) * r}`,
-        }));
-      }
       g.appendChild(node('circle', { class: 'body source-body', cx: '0', cy: '0', r: `${0.55 * s}` }));
-      g.appendChild(node('circle', { class: 'source-ring', cx: '0', cy: '0', r: `${0.8 * s}` }));
       break;
     }
     case 'fan-source': {

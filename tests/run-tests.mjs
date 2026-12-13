@@ -61,8 +61,11 @@ const ang = (s) => (Math.atan2(s.b.y - s.a.y, s.b.x - s.a.x) * 180) / Math.PI;
 ok(close(imageDistance(10, 20), 20), 'lens v=2f');
 ok(close(imageDistance(10, 15), 30), 'lens u=15 -> v=30');
 ok(close(imageDistance(10, 5), -10), 'lens u<f virtual');
+ok(imageDistance(10, -5) === null, 'object on the lens right side has no supported image distance');
+ok(imageDistance(0, 5) === null, 'zero focal length has no supported image distance');
 ok(lensImageDescription(10, 25).includes('缩小'), 'u>2f desc');
 ok(lensImageDescription(10, 7).includes('虚像'), 'u<f desc');
+ok(lensImageDescription(10, -5).includes('透镜右侧'), 'right-side object gets an explicit unsupported description');
 // 5. 色散
 ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
 // 6. 光源语义
@@ -416,7 +419,9 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
   const rotatedImage = computeFImage(rotatedSetup);
   ok(rotatedImage.visible && rotatedImage.imagePoints.some((point, i) =>
     !close(point.y, image.imagePoints[i].y) || !close(point.x, image.imagePoints[i].x)), 'F image geometry follows source rotation');
-  ok(screenCapturesFImage(rotatedSetup, traceScene(rotatedSetup).screenHitsBySource), 'rotated F image uses rays aligned to lens axis');
+  const rotatedRays = emitRays(rotatedSource);
+  ok(rotatedRays.every((ray) => close(Math.atan2(ray.dir.y, ray.dir.x), rotatedSource.rotation)),
+    'F rays follow source rotation instead of lens rotation');
 
   const offscreen = { ...screen, id: 'screen-away', position: { x: 16, y: 20 } };
   const awaySetup = [fSource, setup[1], offscreen];
@@ -433,7 +438,7 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
     'diverging lens cannot satisfy the real-image screen task');
 
   const shortFSource = {
-    id: 'short-f', kind: 'f-source', position: { x: -4, y: 0 }, rotation: Math.PI / 4,
+    id: 'short-f', kind: 'f-source', position: { x: -4, y: 0 }, rotation: 0,
     params: { height: 0.5, wavelength: 0 },
   };
   const shortLens = {
@@ -448,7 +453,7 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
   const shortHits = shortTrace.screenHitsBySource.get(shortScreen.id)?.get(shortFSource.id) ?? [];
   ok(shortHits.length === 30 && new Set(shortHits.map((hit) => hit.rayId)).size === 5 &&
     screenCapturesFImage(shortSetup, shortTrace.screenHitsBySource),
-  'f=2, D=1, h=0.5 admits all five rotated F keypoints and their white wavelengths');
+  'f=2, D=1, h=0.5 admits all five F keypoints and their white wavelengths');
 }
 
 // 19. 光屏光斑按集中度而非单纯命中数量判断

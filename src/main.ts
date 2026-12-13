@@ -69,7 +69,7 @@ const inspectorPanes = new Map(
   Array.from(document.querySelectorAll<HTMLElement>('.inspector-pane')).map((pane) => [pane.id.replace('tab-', ''), pane]),
 );
 
-const SNAP = 1.5; // cm（吸附手感更大）
+const SNAP = 0.5; // cm：主光轴吸附范围
 const FOCUS_SNAP = 0.5; // cm：F 光源教学场景中关键物/像距的吸附范围
 
 /* ---------- 工作台视图（缩放 / 平移） ---------- */
@@ -574,7 +574,7 @@ function renderTaskCard(screenHitsBySource: Map<string, Map<string, ScreenRayHit
   const done = preset.id === 'lens' && atTwoF && !!screen &&
     screenCapturesFImage(elements, screenHitsBySource);
   const passedRayIds = lens && src
-    ? new Set(emitRays(src, lens.rotation)
+    ? new Set(emitRays(src)
       .filter((ray) => intersect(lens, ray) !== null)
       .map((ray) => ray.rayId))
     : new Set<string>();
@@ -687,12 +687,17 @@ function addRecord(): void {
   saveHistory();
   const u = objectDistance(lens, src.position);
   const v = imageDistance(lens.params.f ?? 10, u);
+  const trace = traceScene(elements);
+  const receivable = elements.some((screen) =>
+    screen.kind === 'screen' &&
+    (trace.screenHitsBySource.get(screen.id)?.get(src.id)?.length ?? 0) > 0,
+  );
   records.push({
     id: nextRecordId(),
     u,
     v,
     description: lensImageDescription(lens.params.f ?? 10, u),
-    receivable: !!v && v > 0,
+    receivable,
     observation: '',
   });
   updateShareUrl();
@@ -1000,9 +1005,14 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
   const el = findEl(draggingId);
   if (!el) return;
   const raw = { x: cm.x + dragOffset.x, y: cm.y + dragOffset.y };
-  const fSnap = snapFImageDistance(el, raw);
-  const guideSnap = fSnap.hint ? { pos: fSnap.pos, hint: fSnap.hint } : snapToOpticalGuide(el, fSnap.pos);
-  const snapResult = snapToAxis(constrainScenePosition(guideSnap.pos));
+  let guideSnap: { pos: Vec2; hint: string | null } = { pos: raw, hint: null };
+  if (!e.shiftKey) {
+    const fSnap = snapFImageDistance(el, raw);
+    guideSnap = fSnap.hint ? fSnap : snapToOpticalGuide(el, fSnap.pos);
+  }
+  const snapResult = e.shiftKey
+    ? { pos: constrainScenePosition(guideSnap.pos), snapped: null }
+    : snapToAxis(constrainScenePosition(guideSnap.pos));
   const pos = constrainScenePosition(snapResult.pos);
   const { snapped } = snapResult;
   if (Math.abs(pos.x - el.position.x) > 1e-6 || Math.abs(pos.y - el.position.y) > 1e-6) markGestureChanged();
@@ -1108,6 +1118,24 @@ document.getElementById('clear-all')?.addEventListener('click', () => {
 });
 
 function loadInitial(): void {
+  elements.length = 0;
+  nodes.forEach((node) => node.remove());
+  nodes.clear();
+  records = [];
+  selectedId = null;
+  draggingId = null;
+  rotatingId = null;
+  gestureBefore = null;
+  gestureChanged = false;
+  parameterHistoryKey = null;
+  rotationHistoryActive = false;
+  pointers.clear();
+  pinchDist = 0;
+  panning = false;
+  panLast = null;
+  historyStack.clear();
+  setPlacing(null);
+
   const data = decodeScenePayload(location.hash);
   if (data) {
     records = data.records ?? [];
@@ -1121,7 +1149,6 @@ function loadInitial(): void {
         rotation: d.rot, params: { ...defaultParams(d.kind), ...d.params },
       });
     }
-    historyStack.clear();
     syncAll();
     return;
   }
@@ -1130,8 +1157,8 @@ function loadInitial(): void {
   addElement('convex-lens', { x: 0, y: 0 }, 0, { f: 10, D: 6, n: 1.5 }, false);
   addElement('screen', { x: 20, y: 0 }, 0, { W: 10 }, false);
   select(null);
-  historyStack.clear();
 }
 
 loadInitial();
+window.addEventListener('hashchange', loadInitial);
 applyView();

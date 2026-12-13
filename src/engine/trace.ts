@@ -26,13 +26,8 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
   const screenHitsBySource = new Map<string, Map<string, ScreenRayHit[]>>();
 
   const queue: Ray[] = [];
-  const lens = elements.find((e) =>
-    e.kind === 'convex-lens' || e.kind === 'concave-lens' ||
-    e.kind === 'plano-convex' || e.kind === 'plano-concave',
-  );
   for (const s of sources) {
-    const angle = s.kind === 'f-source' && lens ? lens.rotation : s.rotation;
-    queue.push(...emitRays(s, angle));
+    queue.push(...emitRays(s));
   }
 
   for (let cursor = 0; cursor < queue.length; cursor++) {

@@ -32,6 +32,7 @@ export function axialPoint(el: OpticalElement, v: number): Vec2 {
 
 /** 凸透镜/球面镜像距：v = 1 / (1/f - 1/u) */
 export function imageDistance(f: number, u: number): number | null {
+  if (!Number.isFinite(f) || !Number.isFinite(u) || Math.abs(f) <= 1e-6 || u <= 1e-6) return null;
   const denom = 1 / f - 1 / u;
   if (Math.abs(denom) < 1e-9) return null;
   return 1 / denom;
@@ -94,6 +95,8 @@ export function computeImages(elements: OpticalElement[]): ImageMarker[] {
 
 /** 初中成像性质（凸透镜） */
 export function lensImageDescription(f: number, u: number): string {
+  if (u < -1e-6) return '物体位于透镜右侧；当前不提供该方向成像结论';
+  if (u <= 1e-6) return '物体位于透镜光心处；当前不提供该位置成像结论';
   if (f > 0) {
     const twoF = 2 * f;
     if (u > twoF) return '倒立、缩小的实像';

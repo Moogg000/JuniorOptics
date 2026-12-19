@@ -3,7 +3,7 @@ import type { Vec2 } from '../engine/vector.js';
 import type { ScreenRayHit, Segment } from '../engine/ray.js';
 import type { ImageMarker } from '../engine/image.js';
 import type { OpticalElement } from '../engine/elements.js';
-import { screenHitStatistics } from '../engine/elements.js';
+import { F_SOURCE_EDGES, screenHitStatistics } from '../engine/elements.js';
 import { wavelengthToColor } from '../engine/dispersion.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -112,6 +112,14 @@ export function drawImages(g: SVGGElement, images: ImageMarker[]): void {
     label.textContent = img.label;
     g.appendChild(label);
   }
+}
+
+export function drawFImage(g: SVGGElement, points: Vec2[]): void {
+  const pixels = points.map(toPx);
+  const path = F_SOURCE_EDGES.map(([a, b]) =>
+    `M ${pixels[a].x} ${pixels[a].y} L ${pixels[b].x} ${pixels[b].y}`,
+  ).join(' ');
+  g.appendChild(node('path', { d: path, class: 'screen-f-image' }));
 }
 
 /** 光屏命中点：若命中集中则高亮为实像 */

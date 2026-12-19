@@ -111,7 +111,7 @@ export function renderScreenView(
   infoEl.innerHTML =
     `<span class="sv-desc">${statusText}</span>` +
     `<span class="sv-mag">${dirText}、${sizeText} · m = ${m.toFixed(2)}×</span>` +
-    '<small class="sv-note">F 轮廓为屏幕正视预览；侧视光屏仅绘制真实命中点。</small>';
+    '<small class="sv-note">此处为屏幕正视预览。光屏完整接收实像时，工作台会显示 F 轮廓。</small>';
 
   // 切换按钮
   toggleBtn.disabled = false;

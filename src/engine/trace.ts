@@ -53,17 +53,16 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
     const result = propagate(best.el, ray, best.hit);
     segments.push(...result.segments);
     if (result.screenHits && result.screenHits.length > 0) {
+      const hits = result.screenHits.map((point) => ({
+        rayId: ray.rayId, lensId: ray.lensId, point, wavelength: ray.wavelength,
+      }));
       const arr = screenHits.get(best.el.id) ?? [];
-      arr.push(...result.screenHits.map((point) => ({
-        rayId: ray.rayId, point, wavelength: ray.wavelength,
-      })));
+      arr.push(...hits);
       screenHits.set(best.el.id, arr);
       if (ray.sourceId) {
         const bySource = screenHitsBySource.get(best.el.id) ?? new Map<string, ScreenRayHit[]>();
         const sourceHits = bySource.get(ray.sourceId) ?? [];
-        sourceHits.push(...result.screenHits.map((point) => ({
-          rayId: ray.rayId, point, wavelength: ray.wavelength,
-        })));
+        sourceHits.push(...hits);
         bySource.set(ray.sourceId, sourceHits);
         screenHitsBySource.set(best.el.id, bySource);
       }

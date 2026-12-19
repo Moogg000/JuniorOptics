@@ -27,7 +27,7 @@ test('预设、分享链接、F 光源吸附及记录流程', async ({ page }) =
   page.on('pageerror', (error) => errors.push(error.message));
   await page.getByRole('button', { name: '凸透镜成像' }).click();
   await expect(page.locator('#task-card')).toContainText('u = 2f');
-  await expect(page.locator('#screen-hits .screen-f-image')).toHaveCount(0);
+  await expect(page.locator('#screen-hits .screen-f-image')).toBeVisible();
   const screenHits = page.locator('#screen-hits .screen-hit');
   await expect(screenHits).toHaveCount(5);
   expect(new Set(await screenHits.evaluateAll((nodes) =>
@@ -147,6 +147,24 @@ test('透镜焦距变短时口径上限同步收紧', async ({ page }) => {
   await expect(aperture).toHaveAttribute('min', '1');
   await expect(aperture).toHaveAttribute('max', '1');
   await expect(aperture).toHaveValue('1');
+  await expect(aperture.locator('..').locator('em')).toHaveText('1');
+});
+
+test('滑块聚焦时快捷键可一步撤销和重做，焦距与口径同步恢复', async ({ page }) => {
+  await page.locator('[data-preset="lens"]').click();
+  await page.locator('#elements .element-convex-lens').click();
+  const focal = page.locator('input[data-key="f"]');
+  const aperture = page.locator('input[data-key="D"]');
+  await focal.press('Home');
+  await expect(focal).toHaveValue('2');
+  await focal.press('Control+z');
+  await expect(focal).toHaveValue('8');
+  await expect(aperture).toHaveValue('4');
+  await focal.press('Control+Shift+z');
+  await expect(focal).toHaveValue('2');
+  await expect(aperture).toHaveValue('1');
+  await page.locator('#undo').click();
+  await expect(focal).toHaveValue('8');
 });
 
 test('参数滑块和拖动可逐步撤销', async ({ page }) => {
@@ -310,10 +328,12 @@ test('hashchange 前进后退会完整替换工作台和记录', async ({ page }
   await expect(page.locator('.record')).toContainText('首场景');
 });
 
-test('偏轴或旋转光屏、凹透镜不会误报清晰或完成', async ({ page }) => {
+test('光屏沿像面移动时保留完整 F 像，裁切、倾斜或虚像时撤销完成状态', async ({ page }) => {
   await page.getByRole('button', { name: '凸透镜成像' }).click();
   await expect(page.locator('#task-card .task-done')).toBeVisible();
-  await expect(page.locator('#screen-hits .screen-f-image')).toHaveCount(0);
+  const outline = page.locator('#screen-hits .screen-f-image');
+  await expect(outline).toBeVisible();
+  const originalPath = await outline.getAttribute('d');
   const screenHits = page.locator('#screen-hits .screen-hit');
   await expect(screenHits).toHaveCount(5);
   expect(new Set(await screenHits.evaluateAll((nodes) =>
@@ -330,7 +350,14 @@ test('偏轴或旋转光屏、凹透镜不会误报清晰或完成', async ({ pa
     { kind: 'convex-lens', pos: [0, 0], rot: 0, params: { f: 8, D: 10 } },
     { kind: 'screen', pos: [16, 0], rot: 0, params: { W: 10 } },
   ];
+  const shifted = { ...base[2], pos: [16, 2] };
+  await page.goto(`/#config=${sceneCode({ version: 2, elements: [base[0], base[1], shifted] })}`);
+  await expect(page.locator('.element-screen')).toHaveAttribute('transform', 'translate(720.00 260.00) rotate(0.00)');
+  await expect(page.locator('#task-card .task-done')).toBeVisible();
+  await expect(outline).toHaveAttribute('d', originalPath!);
+  await expect(page.locator('#screen-view-info')).toContainText('屏上实像');
   for (const screen of [
+    { kind: 'screen', pos: [16, 4], rot: 0, params: { W: 10 } },
     { kind: 'screen', pos: [16, 20], rot: 0, params: { W: 10 } },
     { kind: 'screen', pos: [16, 0], rot: Math.PI / 4, params: { W: 10 } },
   ]) {
@@ -569,13 +596,14 @@ test('f=2 cm 最小口径下 F 光屏任务可达且裁切状态有提示', asyn
   await expect(page.locator('#task-card .task-done')).toHaveCount(0);
   await expect(page.locator('#task-card')).toContainText('像面位置已对齐');
   await expect(page.locator('#task-card')).toContainText('降低 F 光源高度');
+  await expect(page.locator('#screen-hits .screen-f-image')).toHaveCount(0);
   await page.getByRole('tab', { name: '成像' }).click();
   await expect(page.locator('#screen-view-svg .sv-f.sv-captured')).toHaveCount(0);
   await expect(page.locator('#screen-view-svg .sv-f.sv-theoretical')).toHaveCount(1);
   await expect(page.locator('#screen-view-info')).toContainText('理论实像（当前光屏未捕获）');
 });
 
-test('实验记录只在来源光线实际命中光屏时标记可承接', async ({ page }) => {
+test('实验记录要求实像与经过透镜的光线同时落在光屏上', async ({ page }) => {
   const elements = (screenY: number | null) => [
     { id: 'source', kind: 'point-source', pos: [-20, 0], rot: 0, params: { wavelength: 550 } },
     { id: 'lens', kind: 'convex-lens', pos: [0, 0], rot: 0, params: { f: 10, D: 6 } },
@@ -587,8 +615,48 @@ test('实验记录只在来源光线实际命中光屏时标记可承接', async
     await page.goto(`/#config=${sceneCode({ version: 2, elements: elements(screenY) })}`);
     await page.getByRole('tab', { name: '记录' }).click();
     await page.getByRole('button', { name: '记录当前' }).click();
-    await expect(page.locator('.record')).toContainText(expected);
+    await expect(page.locator('.record')).toContainText('；' + expected);
   }
+  for (const x of [-4, 4]) {
+    const scene = elements(0);
+    scene[0].pos = [x, 0];
+    await page.goto(`/?x=${x}#config=${sceneCode({ version: 2, elements: scene })}`);
+    await page.locator('[data-tab="records"]').click();
+    await page.locator('#add-record').click();
+    await expect(page.locator('.record')).toContainText('；不可承接');
+  }
+});
+
+test('旧链接中越界光屏回到边界并保留其余元件和记录', async ({ page }) => {
+  const payload = {
+    version: 2,
+    elements: [
+      { id: 's', kind: 'f-source', pos: [-16, 0] },
+      { id: 'l', kind: 'convex-lens', pos: [0, 0], params: { f: 8 } },
+      { id: 'screen', kind: 'screen', pos: [201, 0] },
+    ],
+    records: [{ id: 'old', u: 16, v: 16, description: '实像', receivable: true, observation: '旧记录' }],
+  };
+  await page.goto(`/?legacy#config=${sceneCode(payload)}`);
+  await expect(page.locator('#elements .element-f-source')).toHaveCount(1);
+  await expect(page.locator('#elements .element-convex-lens')).toHaveCount(1);
+  await expect(page.locator('#elements .element-screen')).toHaveAttribute('transform', 'translate(4400.00 300.00) rotate(0.00)');
+  await page.locator('[data-tab="records"]').click();
+  await expect(page.locator('.record input')).toHaveValue('旧记录');
+});
+
+test('接近焦点时记录的像距在刷新后保留', async ({ page }) => {
+  const elements = [
+    { kind: 'point-source', pos: [-8.001, 0], params: { wavelength: 550 } },
+    { kind: 'convex-lens', pos: [0, 0], params: { f: 8, D: 4 } },
+  ];
+  await page.goto(`/?focus#config=${sceneCode({ version: 2, elements })}`);
+  await page.locator('[data-tab="records"]').click();
+  await page.locator('#add-record').click();
+  await expect(page.locator('.record')).toContainText('v=64008.0 cm');
+  await page.reload();
+  await page.locator('[data-tab="records"]').click();
+  await expect(page.locator('.record')).toContainText('v=64008.0 cm');
 });
 
 test('元件达到上限后新增失败会保留容量提示', async ({ page }) => {

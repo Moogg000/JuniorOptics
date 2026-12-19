@@ -151,6 +151,7 @@ h3 { font-size: 13px; margin: 8px 0; }
 .image-marker.virtual { fill: none; stroke: var(--accent); stroke-dasharray: 3 2; }
 .image-label { font-size: 11px; fill: var(--accent); }
 .screen-hit { fill: var(--accent-2); opacity: 0.9; }
+.screen-f-image { fill: none; stroke: var(--accent-2); stroke-width: 2.5; stroke-linecap: round; pointer-events: none; }
 .screen-glow { fill: none; stroke: var(--accent); stroke-width: 2; opacity: 0.5; }
 
 /* 参数面板 */

@@ -111,8 +111,9 @@ export function sanitizeSceneData(data: unknown): SceneElementData[] {
     if (typeof kind !== 'string' || !KNOWN_KINDS.has(kind)) continue;
     const pos = rec.pos;
     if (!Array.isArray(pos) || pos.length < 2) continue;
-    if (!isFiniteNumber(pos[0]) || !isFiniteNumber(pos[1]) ||
-        Math.abs(pos[0]) > POSITION_LIMIT || Math.abs(pos[1]) > POSITION_LIMIT) continue;
+    if (!isFiniteNumber(pos[0]) || !isFiniteNumber(pos[1])) continue;
+    // 旧版工作台允许将元件拖出当前边界，导入时逐个限制坐标。
+    const position = constrainScenePosition({ x: pos[0], y: pos[1] });
     const rot = normalizeRotation(isFiniteNumber(rec.rot) ? rec.rot : 0);
     const rawParams = rec.params;
     const elementKind = kind as ElementKind;
@@ -160,7 +161,7 @@ export function sanitizeSceneData(data: unknown): SceneElementData[] {
     out.push({
       id,
       kind: elementKind,
-      pos: [pos[0], pos[1]],
+      pos: [position.x, position.y],
       rot,
       params,
     });
@@ -219,7 +220,8 @@ export function sanitizeRecords(data: unknown): ExperimentRecord[] {
     out.push({
       id,
       u: clamp(rec.u, -RECORD_VALUE_LIMIT, RECORD_VALUE_LIMIT),
-      v: rec.v === null ? null : clamp(rec.v, -RECORD_VALUE_LIMIT, RECORD_VALUE_LIMIT),
+      // 物距受工作台范围约束，接近焦点时的有限像距可以任意大。
+      v: rec.v,
       description: cleanText(rec.description, MAX_DESCRIPTION_LENGTH),
       receivable: rec.receivable,
       observation: sanitizeObservation(rec.observation),
@@ -264,15 +266,6 @@ export function decodeScenePayload(hash: string): ScenePayload | null {
     if (!isLegacyArray && (!payload || payload.version !== 2)) return null;
     const data = isLegacyArray ? raw : payload?.elements;
     if (!Array.isArray(data)) return null;
-    if (data.some((item) => {
-      if (!item || typeof item !== 'object') return false;
-      const rec = item as Record<string, unknown>;
-      if (typeof rec.kind !== 'string' || !KNOWN_KINDS.has(rec.kind)) return false;
-      const pos = rec.pos;
-      return Array.isArray(pos) && pos.length >= 2 &&
-        isFiniteNumber(pos[0]) && isFiniteNumber(pos[1]) &&
-        (Math.abs(pos[0]) > POSITION_LIMIT || Math.abs(pos[1]) > POSITION_LIMIT);
-    })) return null;
     const elements = sanitizeSceneData(data);
     if (data.length > 0 && elements.length === 0) return null;
     const records = sanitizeRecords(payload?.records);

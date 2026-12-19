@@ -3,6 +3,8 @@ import type { Vec2 } from './vector.js';
 
 export interface Ray {
   sourceId?: string;
+  /** 最近一次通过的透镜，区分成像光线和绕过口径的直射光。 */
+  lensId?: string;
   /** 同一几何光线的各波长副本共享此 ID。 */
   rayId: string;
   origin: Vec2;
@@ -14,6 +16,7 @@ export interface Ray {
 
 export interface ScreenRayHit {
   rayId: string;
+  lensId?: string;
   point: Vec2;
   wavelength: number;
 }

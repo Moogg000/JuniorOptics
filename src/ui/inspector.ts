@@ -60,25 +60,20 @@ export function renderInspector(
 
   container.querySelectorAll('input[type=range]').forEach((input) => {
     const elInput = input as HTMLInputElement;
-    elInput.addEventListener('pointerdown', () => {
-      const key = elInput.dataset.key;
-      if (key === '__rotation') onRotationStart?.();
-      else if (key) onParamStart?.(key);
-    });
     elInput.addEventListener('input', () => {
       const key = elInput.dataset.key;
       if (!key) return;
+      // 只在数值真正变化时开始记录，避免撤销快捷键产生空快照。
+      if (key === '__rotation') onRotationStart?.();
+      else onParamStart?.(key);
       const val = Number(elInput.value);
       if (key === 'f' && isLens(el.kind)) {
         const aperture = container.querySelector<HTMLInputElement>('input[data-key="D"]');
         const maxD = Math.min(meta.D?.max ?? 12, maxLensAperture(val));
         if (aperture) {
           aperture.max = String(maxD);
-          if (Number(aperture.value) > maxD) {
-            aperture.value = String(maxD);
-            const apertureValue = aperture.parentElement?.querySelector('em');
-            if (apertureValue) apertureValue.textContent = String(maxD);
-          }
+          const apertureValue = aperture.parentElement?.querySelector('em');
+          if (apertureValue) apertureValue.textContent = aperture.value;
         }
       }
       const em = elInput.parentElement?.querySelector('em');
@@ -90,11 +85,6 @@ export function renderInspector(
       const key = elInput.dataset.key;
       if (key === '__rotation') onRotationEnd?.();
       else if (key) onParamEnd?.(key);
-    });
-    elInput.addEventListener('keydown', () => {
-      const key = elInput.dataset.key;
-      if (key === '__rotation') onRotationStart?.();
-      else if (key) onParamStart?.(key);
     });
     elInput.addEventListener('blur', () => {
       const key = elInput.dataset.key;

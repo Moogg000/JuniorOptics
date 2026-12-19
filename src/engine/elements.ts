@@ -284,9 +284,10 @@ function seg(a: Vec2, b: Vec2, ray: Ray): Segment {
   return { a, b, wavelength: ray.wavelength, intensity: ray.intensity };
 }
 
-function nextRay(origin: Vec2, dir: Vec2, ray: Ray): Ray {
+function nextRay(origin: Vec2, dir: Vec2, ray: Ray, lensId = ray.lensId): Ray {
   return {
     sourceId: ray.sourceId,
+    lensId,
     rayId: ray.rayId,
     origin, dir, wavelength: ray.wavelength,
     intensity: ray.intensity * 0.995, depth: ray.depth + 1,
@@ -323,7 +324,7 @@ export function propagate(el: OpticalElement, ray: Ray, hit: Hit): PropagationRe
     const slope = localD.y / localD.x - direction * y / f;
     const dLocal = normalize({ x: direction, y: direction * slope });
     segments.push(seg(ray.origin, entry, ray));
-    rays.push(nextRay(entry, dirToWorld(el, dLocal), ray));
+    rays.push(nextRay(entry, dirToWorld(el, dLocal), ray, el.id));
     return { segments, rays };
   }
 

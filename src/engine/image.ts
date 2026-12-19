@@ -160,63 +160,92 @@ export function computeFImage(elements: OpticalElement[]): FImageResult {
   };
 }
 
-function fImageScreenGeometry(
+const SCREEN_TOLERANCE = 0.8; // cm
+type HitsBySource = Map<string, Map<string, ScreenRayHit[]>>;
+
+/** 将 F 像投影到屏面。沿屏面平移只影响覆盖范围，不影响对焦。 */
+function projectedFImage(
   elements: OpticalElement[],
   tolerance: number,
-): { screen: OpticalElement; source: OpticalElement; expectedY: number[] } | null {
-  const screen = elements.find((e) => e.kind === 'screen');
+  hitsBySource?: HitsBySource,
+): Vec2[] | null {
   const lens = elements.find((e) => isLens(e.kind));
   const source = elements.find((e) => e.kind === 'f-source');
   const image = computeFImage(elements);
-  if (!screen || !lens || !source || !image.visible || !image.real) return null;
-  if ((lens.params.f ?? 0) <= 0) return null;
-
-  const rotationDelta = screen.rotation - lens.rotation;
-  if (Math.abs(Math.sin(rotationDelta)) > Math.sin((5 * Math.PI) / 180)) return null;
+  if (!lens || !source || !image.real) return null;
   const centerWorld = localToWorld(lens, image.imageCenter);
-  const centerOnScreen = worldToLocal(screen, centerWorld);
-  if (Math.abs(centerOnScreen.x) > tolerance || Math.abs(centerOnScreen.y) > tolerance) return null;
+  for (const screen of elements) {
+    if (screen.kind !== 'screen') continue;
+    const rotationDelta = screen.rotation - lens.rotation;
+    if (Math.abs(Math.sin(rotationDelta)) > Math.sin((5 * Math.PI) / 180)) continue;
+    const center = worldToLocal(screen, centerWorld);
+    if (Math.abs(center.x) > tolerance) continue;
+    const halfWidth = (screen.params.W ?? 10) / 2;
+    const expectedY = image.imagePoints.map((point) => center.y + point.y * Math.cos(rotationDelta));
+    if (expectedY.some((y) => Math.abs(y) > halfWidth)) continue;
 
-  const halfWidth = (screen.params.W ?? 10) / 2;
-  const expectedY = image.imagePoints.map((point) => {
-    const world = localToWorld(lens, {
-      x: image.imageCenter.x + point.x,
-      y: image.imageCenter.y + point.y,
+    if (hitsBySource) {
+      const hits = hitsBySource.get(screen.id)?.get(source.id) ?? [];
+      const captured = expectedY.every((y, index) => hits.some((hit) => {
+        if (hit.lensId !== lens.id || hit.rayId !== geometryRayId(source.id, index)) return false;
+        const local = worldToLocal(screen, hit.point);
+        return Math.abs(local.x) <= 1e-6 && Math.abs(local.y - y) <= tolerance;
+      }));
+      if (!captured) continue;
+    }
+    const origin = localToWorld(screen, { x: 0, y: center.y });
+    return image.imagePoints.map((point) => {
+      const offset = rotate(point, lens.rotation);
+      return { x: origin.x + offset.x, y: origin.y + offset.y };
     });
-    return worldToLocal(screen, world).y;
-  });
-  if (expectedY.some((y) => Math.abs(y) > halfWidth)) return null;
-  return { screen, source, expectedY };
+  }
+  return null;
 }
 
 /** 判断理论 F 像几何上是否落在光屏范围内，不验证透镜口径裁切。 */
-export function fImageFitsScreen(elements: OpticalElement[], tolerance = 0.8): boolean {
-  return fImageScreenGeometry(elements, tolerance) !== null;
+export function fImageFitsScreen(elements: OpticalElement[], tolerance = SCREEN_TOLERANCE): boolean {
+  return projectedFImage(elements, tolerance) !== null;
+}
+
+export function capturedFImagePoints(
+  elements: OpticalElement[],
+  hits: HitsBySource,
+  tolerance = SCREEN_TOLERANCE,
+): Vec2[] | null {
+  return projectedFImage(elements, tolerance, hits);
 }
 
 /** 判断 F 像是否落在光屏上，且五个关键点均有真实光线命中。 */
 export function screenCapturesFImage(
   elements: OpticalElement[],
-  screenHitsBySource: Map<string, Map<string, ScreenRayHit[]>>,
-  tolerance = 0.8,
+  screenHitsBySource: HitsBySource,
+  tolerance = SCREEN_TOLERANCE,
 ): boolean {
-  const geometry = fImageScreenGeometry(elements, tolerance);
-  if (!geometry) return false;
-  const { screen, source, expectedY } = geometry;
+  return capturedFImagePoints(elements, screenHitsBySource, tolerance) !== null;
+}
 
-  const hits = screenHitsBySource.get(screen.id)?.get(source.id) ?? [];
-  const hitsByRayId = new Map<string, ScreenRayHit[]>();
-  for (const hit of hits) {
-    const rayHits = hitsByRayId.get(hit.rayId) ?? [];
-    rayHits.push(hit);
-    hitsByRayId.set(hit.rayId, rayHits);
-  }
-  if (hitsByRayId.size < expectedY.length) return false;
-  return expectedY.every((y, index) => {
-    const rayHits = hitsByRayId.get(geometryRayId(source.id, index));
-    return rayHits?.some(({ point }) => {
-      const localHit = worldToLocal(screen, point);
-      return Math.abs(localHit.x) <= 1e-6 && Math.abs(localHit.y - y) <= tolerance;
-    }) ?? false;
+/** 实验记录与工作台共用首个物体和透镜的成像判定。 */
+export function screenCapturesImage(
+  elements: OpticalElement[],
+  lens: OpticalElement,
+  source: OpticalElement,
+  hitsBySource: HitsBySource,
+): boolean {
+  if (source.kind === 'f-source') return screenCapturesFImage(elements, hitsBySource);
+  const [image] = computeImages([source, lens]);
+  if (image?.type !== 'real') return false;
+  // 点光源只发一条几何光线，扇形光源须有不同光线在像点相交。
+  const required = source.kind === 'point-source' ? 1 : 2;
+  return elements.some((screen) => {
+    if (screen.kind !== 'screen') return false;
+    const target = worldToLocal(screen, image.point);
+    if (Math.abs(target.x) > SCREEN_TOLERANCE || Math.abs(target.y) > (screen.params.W ?? 10) / 2) return false;
+    const hits = hitsBySource.get(screen.id)?.get(source.id) ?? [];
+    const rays = new Set<string>();
+    for (const hit of hits) {
+      if (hit.lensId !== lens.id) continue;
+      if (Math.abs(worldToLocal(screen, hit.point).y - target.y) <= SCREEN_TOLERANCE) rays.add(hit.rayId);
+    }
+    return rays.size >= required;
   });
 }

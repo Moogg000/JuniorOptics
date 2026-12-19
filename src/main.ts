@@ -7,9 +7,11 @@ import {
 import type { Vec2 } from './engine/vector.js';
 import { add, normalize, scale, sub } from './engine/vector.js';
 import type { Segment } from './engine/ray.js';
-import type { ScreenRayHit } from './engine/ray.js';
 import { traceScene } from './engine/trace.js';
-import { computeImages, isLens, objectDistance, imageDistance, axialPoint, lensImageDescription } from './engine/image.js';
+import {
+  computeImages, isLens, objectDistance, imageDistance, axialPoint, lensImageDescription,
+  fImageFitsScreen, capturedFImagePoints, screenCapturesImage,
+} from './engine/image.js';
 import type { ImageMarker } from './engine/image.js';
 import {
   encodeScene, decodeScenePayload, nextId, escapeCsvCell,
@@ -22,13 +24,12 @@ import { viewBox, zoomAt, panView, BASE_W, BASE_H } from './engine/view.js';
 import type { ViewState, ViewBox } from './engine/view.js';
 import { createElementNode } from './render/elementViews.js';
 import {
-  SCALE, toPx, drawGrid, drawSegments, drawImages, drawScreenHits, clearGroup,
+  SCALE, toPx, drawGrid, drawSegments, drawImages, drawScreenHits, drawFImage, clearGroup,
 } from './render/sceneRenderer.js';
 import { buildToolbox } from './ui/toolbox.js';
 import { renderInspector, renderCalc } from './ui/inspector.js';
 import { renderScreenView } from './ui/screenView.js';
 import { HistoryStack } from './ui/history.js';
-import { fImageFitsScreen, screenCapturesFImage } from './engine/image.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -392,13 +393,14 @@ function renderOptics(): void {
   drawImages(imagesGroup, images);
   drawScreenHits(screenGroup, result.screenHits, elements);
   drawPrincipalRays();
-  const fImageCaptured = screenCapturesFImage(elements, result.screenHitsBySource);
+  const outline = capturedFImagePoints(elements, result.screenHitsBySource);
+  if (outline) drawFImage(screenGroup, outline);
   const sel = findEl(selectedId);
   renderCalc(calcEl, sel ?? null, elements, images, result.screenHits);
   drawOverlay(images, result.segments);
-  renderScreenView(screenViewSvg, screenViewInfo, toggleLensBtn, elements, fImageCaptured);
+  renderScreenView(screenViewSvg, screenViewInfo, toggleLensBtn, elements, !!outline);
   updateShareUrl();
-  renderTaskCard(result.screenHitsBySource);
+  renderTaskCard(!!outline);
   renderRecords();
 }
 
@@ -565,14 +567,13 @@ function redo(): void {
   const next = historyStack.redo(currentSnapshot());
   if (next) replaceWithPayload(next.value.scene, next.value.preset, next.value.selectedId);
 }
-function renderTaskCard(screenHitsBySource: Map<string, Map<string, ScreenRayHit[]>>): void {
+function renderTaskCard(fImageCaptured: boolean): void {
   const preset = PRESETS.find((p) => p.id === activePreset) ?? PRESETS[4];
   const lens = elements.find((e) => isLens(e.kind)); const src = elements.find((e) => e.kind === 'f-source'); const screen = elements.find((e) => e.kind === 'screen');
   const f = lens?.params.f ?? 0;
   const atTwoF = !!lens && !!src && f > 0 &&
     Math.abs(objectDistance(lens, src.position) - 2 * f) < 0.6;
-  const done = preset.id === 'lens' && atTwoF && !!screen &&
-    screenCapturesFImage(elements, screenHitsBySource);
+  const done = preset.id === 'lens' && atTwoF && fImageCaptured;
   const passedRayIds = lens && src
     ? new Set(emitRays(src)
       .filter((ray) => intersect(lens, ray) !== null)
@@ -688,10 +689,7 @@ function addRecord(): void {
   const u = objectDistance(lens, src.position);
   const v = imageDistance(lens.params.f ?? 10, u);
   const trace = traceScene(elements);
-  const receivable = elements.some((screen) =>
-    screen.kind === 'screen' &&
-    (trace.screenHitsBySource.get(screen.id)?.get(src.id)?.length ?? 0) > 0,
-  );
+  const receivable = screenCapturesImage(elements, lens, src, trace.screenHitsBySource);
   records.push({
     id: nextRecordId(),
     u,
@@ -750,7 +748,6 @@ function refreshInspector(): void {
     paramsEl,
     sel,
     (key, val) => {
-      if (parameterHistoryKey !== key) beginParameterHistory(key);
       sel.params[key] = val;
       if (isLens(sel.kind) && key === 'f') {
         sel.params.D = Math.min(sel.params.D ?? 6, maxLensAperture(val));
@@ -759,16 +756,15 @@ function refreshInspector(): void {
       refreshOptics();
     },
     (deg) => {
-      if (!rotationHistoryActive) beginRotationHistory();
       sel.rotation = (deg * Math.PI) / 180;
       updateNodeTransform(sel);
       refreshOptics();
     },
     () => removeElement(sel.id),
-    (key) => beginParameterHistory(key),
-    () => endParameterHistory(),
-    () => beginRotationHistory(),
-    () => endRotationHistory(),
+    beginParameterHistory,
+    endParameterHistory,
+    beginRotationHistory,
+    endRotationHistory,
   );
 }
 
@@ -1043,7 +1039,8 @@ window.addEventListener('pointercancel', endPointer);
 window.addEventListener('keydown', (e) => {
   const target = e.target;
   const editingText = target instanceof HTMLElement &&
-    (target.isContentEditable || !!target.closest('input, textarea, select, [contenteditable="true"]'));
+    (target.isContentEditable || target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLInputElement && target.type === 'text'));
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
     if (editingText) return;
     e.preventDefault();

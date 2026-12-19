@@ -27,7 +27,7 @@ const {
   viewBox, zoomAt, panView, clampScale, MIN_SCALE, MAX_SCALE,
   F_SOURCE_POINTS, F_SOURCE_EDGES, computeFImage, defaultParams,
   intersect, propagate, pointInPolygon, escapeCsvCell, screenHitStatistics,
-  screenCapturesFImage, sanitizeRecords, MAX_SCENE_ELEMENTS, MAX_SCENE_RECORDS,
+  screenCapturesFImage, screenCapturesImage, sanitizeRecords, MAX_SCENE_ELEMENTS, MAX_SCENE_RECORDS,
   MAX_OBSERVATION_LENGTH, MAX_SCENE_HASH_LENGTH, ELEMENT_DEFS, PRESETS,
   normalize, sanitizeObservation, geometryRayId, maxLensAperture,
   MAX_PARAXIAL_ANGLE_DEG, MAX_PARAXIAL_MARGINAL_SLOPE,
@@ -289,9 +289,10 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
     { id: 'convex', kind: 'convex-lens', pos: [500, -500], rot: 10, params: { f: -100, D: 100, n: 9 } },
     { kind: 'concave-lens', pos: [0, 0], rot: -10, params: { f: 100, D: 1 } },
   ]);
-  ok(bounded.length === 1 && bounded[0].kind === 'concave-lens', 'out-of-bounds scene positions are rejected, not clamped');
+  ok(bounded.length === 2 && bounded[0].pos[0] === 200 && bounded[0].pos[1] === -200,
+    'legacy elements are constrained to the nearest workbench boundary');
   ok(bounded[0].rot >= -Math.PI && bounded[0].rot <= Math.PI, 'rotation is normalized');
-  ok(bounded[0].params.f < 0 && bounded[0].params.D === 1, 'concave sign and parameter bounds are enforced');
+  ok(bounded[1].params.f < 0 && bounded[1].params.D === 1, 'concave sign and parameter bounds are enforced');
   const paraxialBound = sanitizeSceneData([
     { kind: 'convex-lens', pos: [0, 0], rot: 0, params: { f: 2, D: 12 } },
   ]);
@@ -309,9 +310,21 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
   ok(serializeRejected, 'URL serialization refuses to rewrite out-of-bounds coordinates');
   const outsidePayload = Buffer.from(JSON.stringify({
     version: 2,
-    elements: [{ kind: 'screen', pos: [201, 0], rot: 0, params: { W: 10 } }],
+    elements: [
+      { kind: 'convex-lens', pos: [0, 0], rot: 0, params: { f: 8 } },
+      { kind: 'screen', pos: [201, 0], rot: 0, params: { W: 10 } },
+    ],
+    records: [{ id: 'saved', u: 16, v: 16, description: '实像', receivable: true, observation: '保留' }],
   })).toString('base64');
-  ok(decodeScenePayload(outsidePayload) === null, 'share parser rejects out-of-bounds positions');
+  const recovered = decodeScenePayload(outsidePayload);
+  ok(recovered?.elements.length === 2 && recovered.elements[1].pos[0] === 200 &&
+    recovered.records[0].observation === '保留', 'one outlying element preserves the rest of the scene and records');
+  for (const u of [8.001, 7.999]) {
+    const v = imageDistance(8, u);
+    const code = encodeScene([], [{ ...recovered.records[0], u, v }]);
+    ok(Math.abs(v) > 10000 && decodeScenePayload(code)?.records[0].v === v,
+      'large finite image distances on either side of focus survive sharing');
+  }
   ok(sanitizeSceneData([
     { kind: 'screen', pos: [200, -200], rot: 0, params: { W: 10 } },
   ])[0].pos[0] === 200, 'exact position boundary survives sanitization');
@@ -405,6 +418,7 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
     'F capture trace keeps five distinct keypoint ray ids');
   const duplicateHits = Array.from({ length: 5 }, (_, i) => ({
       rayId: geometryRayId(fSource.id, 0),
+      lensId: setup[1].id,
       point: fHits[i]?.point ?? { x: 16, y: -4 },
   }));
   const duplicateKeypointHits = new Map([
@@ -454,6 +468,27 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
   ok(shortHits.length === 30 && new Set(shortHits.map((hit) => hit.rayId)).size === 5 &&
     screenCapturesFImage(shortSetup, shortTrace.screenHitsBySource),
   'f=2, D=1, h=0.5 admits all five F keypoints and their white wavelengths');
+}
+
+// 实验记录须核对像面和光线通过的透镜。
+{
+  const lens = { id: 'l', kind: 'convex-lens', position: { x: 0, y: 0 }, rotation: 0, params: { f: 8, D: 4 } };
+  const screen = { id: 'screen', kind: 'screen', position: { x: 16, y: 0 }, rotation: 0, params: { W: 10 } };
+  const fan = { id: 's', kind: 'fan-source', position: { x: -16, y: 0 }, rotation: 0, params: { angle: 20, rays: 7, wavelength: 0 } };
+  const captures = (src, target, opticalLens = lens) => {
+    const elements = [src, opticalLens, target];
+    return screenCapturesImage(elements, opticalLens, src, traceScene(elements).screenHitsBySource);
+  };
+  ok(captures(fan, screen), 'fan rays converge at the real image');
+  ok(!captures(fan, { ...screen, position: { x: 8, y: 0 } }), 'light on a defocused screen is not a captured image');
+  ok(!captures({ ...fan, params: { ...fan.params, rays: 3 } }, screen),
+    'one central ray with six wavelengths does not establish fan convergence');
+  const narrow = { ...lens, params: { f: 8, D: 1 } };
+  const nearScreen = { ...screen, position: { x: imageDistance(8, 32), y: 0 } };
+  const bypass = { ...fan, kind: 'point-source', position: { x: -32, y: 0.55 } };
+  ok(!captures(bypass, nearScreen, narrow), 'a ray bypassing the lens cannot form an image');
+  const smallF = { ...fan, kind: 'f-source', position: { x: -32, y: 0.3 }, params: { height: 0.5, wavelength: 550 } };
+  ok(!captures(smallF, nearScreen, narrow), 'a clipped F cannot be captured by direct light');
 }
 
 // 19. 光屏光斑按集中度而非单纯命中数量判断

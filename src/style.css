@@ -289,18 +289,33 @@ dialog { border:1px solid var(--line); border-radius:8px; color:var(--ink); } kb
 .sv-axis { stroke: var(--line); stroke-width: 1; stroke-dasharray: 4 3; }
 .sv-f { stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .sv-f.sv-captured { stroke: var(--accent-2); }
+.sv-f.sv-blurred { stroke: var(--accent-2); stroke-width: 4; filter: blur(2px); }
+.sv-dot.sv-blurred { display: none; }
 .sv-f.sv-theoretical { stroke: var(--muted); stroke-dasharray: 6 4; opacity: 0.8; }
 .sv-dot.sv-captured { fill: var(--accent-2); }
 .sv-dot.sv-theoretical { fill: #fff; stroke: var(--muted); stroke-width: 1; }
 #screen-view-info {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  margin-top: 6px;
-  font-size: 12px;
+  gap: 5px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.5;
 }
-.sv-desc { font-weight: 600; color: var(--accent-2); }
-.sv-mag { color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
-.sv-note { color: var(--muted); font-size: 11px; }
+.sv-properties {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin-top: 4px;
+  font-size: 18px;
+  line-height: 1.25;
+}
+.sv-properties strong + strong { border-left: 1px solid var(--line); }
+.sv-mag { font-variant-numeric: tabular-nums; color: #625b51; }
+.sv-desc { padding-top: 7px; border-top: 1px solid var(--line); font-size: 15px; color: #087064; }
+.sv-desc.sv-blurred { color: var(--accent); }
+.sv-note { text-wrap: balance; }
+body.projection .sv-properties { font-size: 21px; }
+body.high-contrast #screen-view-info > * { color: var(--ink); }
 #toggle-lens {
   margin-top: 8px;
   width: 100%;

@@ -40,7 +40,7 @@ test('预设、分享链接、F 光源吸附及记录流程', async ({ page }) =
   await expect(page.locator('#calc')).toContainText('白光（多个代表波长）');
   await page.getByRole('tab', { name: '成像' }).click();
   await expect(page.locator('#screen-view-svg .sv-f.sv-captured')).toHaveCount(1);
-  await expect(page.locator('#screen-view-info')).toContainText('屏上实像（五条独立光线均命中）');
+  await expect(page.locator('#screen-view-info')).toContainText('屏上实像清晰');
   await page.getByRole('tab', { name: '记录' }).click();
   await page.getByRole('button', { name: '记录当前' }).click();
   expect(errors).toEqual([]);
@@ -328,6 +328,40 @@ test('hashchange 前进后退会完整替换工作台和记录', async ({ page }
   await expect(page.locator('.record')).toContainText('首场景');
 });
 
+test('F 成像面板根据实际像距提示移动方向并突出成像性质', async ({ page }) => {
+  const show = async (u: number, x?: number) => {
+    const elements = [
+      { kind: 'f-source', pos: [-u, 0], params: { height: 2, wavelength: 550 } },
+      { kind: 'convex-lens', pos: [0, 0], params: { f: 8, D: 4 } },
+      ...(x === undefined ? [] : [{ kind: 'screen', pos: [x, 0], params: { W: 10 } }]),
+    ];
+    await page.goto(`/?u=${u}&x=${x}#config=${sceneCode({ version: 2, elements })}`);
+    await page.locator('[data-tab="image"]').click();
+  };
+  const info = page.locator('#screen-view-info');
+  const properties = info.locator('.sv-properties strong');
+  // 同一光屏在 2f 处，改变物距后应分别向右、向左对焦。
+  await show(12, 16);
+  await expect(properties).toHaveText(['倒立', '放大', '实像']);
+  await expect(info).toContainText('有模糊的实像');
+  await expect(info).toContainText('向右移动');
+  await expect(page.locator('.sv-f.sv-blurred')).toBeVisible();
+  await expect(page.locator('.screen-f-image')).toHaveCount(0);
+  await show(24, 16);
+  await expect(properties).toHaveText(['倒立', '缩小', '实像']);
+  await expect(info).toContainText('向左移动');
+  await show(24, 12);
+  await expect(info).toContainText('屏上实像清晰');
+  await expect(info).not.toContainText('移动');
+  await show(4, 16);
+  await expect(properties).toHaveText(['正立', '放大', '虚像']);
+  await expect(info).toContainText('虚像无法用光屏接收');
+  await expect(info).not.toContainText('移动');
+  await show(16);
+  await expect(info).toContainText('添加光屏');
+  await expect(info).not.toContainText('模糊');
+});
+
 test('光屏沿像面移动时保留完整 F 像，裁切、倾斜或虚像时撤销完成状态', async ({ page }) => {
   await page.getByRole('button', { name: '凸透镜成像' }).click();
   await expect(page.locator('#task-card .task-done')).toBeVisible();
@@ -342,8 +376,8 @@ test('光屏沿像面移动时保留完整 F 像，裁切、倾斜或虚像时�
     nodes.every((node) => (node as SVGCircleElement).dataset.whiteLight === 'true'))).toBe(true);
   await page.getByRole('tab', { name: '成像' }).click();
   await expect(page.locator('#screen-view-svg .sv-f.sv-captured')).toHaveCount(1);
-  await expect(page.locator('#screen-view-info')).toContainText('屏上实像（五条独立光线均命中）');
-  await expect(page.locator('#screen-view-info')).toContainText('屏幕正视预览');
+  await expect(page.locator('#screen-view-info')).toContainText('屏上实像清晰');
+  await expect(page.locator('.sv-properties strong')).toHaveText(['倒立', '等大', '实像']);
 
   const base = [
     { kind: 'f-source', pos: [-16, 0], rot: 0, params: { height: 4, wavelength: 550 } },
@@ -367,7 +401,8 @@ test('光屏沿像面移动时保留完整 F 像，裁切、倾斜或虚像时�
     await page.getByRole('tab', { name: '成像' }).click();
     await expect(page.locator('#screen-view-svg .sv-f.sv-captured')).toHaveCount(0);
     await expect(page.locator('#screen-view-svg .sv-f.sv-theoretical')).toHaveCount(1);
-    await expect(page.locator('#screen-view-info')).toContainText('理论实像（当前光屏未捕获）');
+    await expect(page.locator('#screen-view-info')).not.toContainText('模糊');
+    await expect(page.locator('#screen-view-info .sv-note')).toContainText('光屏');
   }
   await page.goto(`/#config=${sceneCode({
     version: 2,
@@ -600,7 +635,8 @@ test('f=2 cm 最小口径下 F 光屏任务可达且裁切状态有提示', asyn
   await page.getByRole('tab', { name: '成像' }).click();
   await expect(page.locator('#screen-view-svg .sv-f.sv-captured')).toHaveCount(0);
   await expect(page.locator('#screen-view-svg .sv-f.sv-theoretical')).toHaveCount(1);
-  await expect(page.locator('#screen-view-info')).toContainText('理论实像（当前光屏未捕获）');
+  await expect(page.locator('#screen-view-info')).toContainText('透镜口径');
+  await expect(page.locator('#screen-view-info')).not.toContainText('移动');
 });
 
 test('实验记录要求实像与经过透镜的光线同时落在光屏上', async ({ page }) => {

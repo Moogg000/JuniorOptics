@@ -398,7 +398,7 @@ function renderOptics(): void {
   const sel = findEl(selectedId);
   renderCalc(calcEl, sel ?? null, elements, images, result.screenHits);
   drawOverlay(images, result.segments);
-  renderScreenView(screenViewSvg, screenViewInfo, toggleLensBtn, elements, !!outline);
+  renderScreenView(screenViewSvg, screenViewInfo, toggleLensBtn, elements, !!outline, result.screenHitsBySource);
   updateShareUrl();
   renderTaskCard(!!outline);
   renderRecords();

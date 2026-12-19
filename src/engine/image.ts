@@ -160,8 +160,12 @@ export function computeFImage(elements: OpticalElement[]): FImageResult {
   };
 }
 
-const SCREEN_TOLERANCE = 0.8; // cm
+export const SCREEN_TOLERANCE = 0.8; // cm
 type HitsBySource = Map<string, Map<string, ScreenRayHit[]>>;
+
+export function screenAlignedWithLens(screen: OpticalElement, lens: OpticalElement): boolean {
+  return Math.abs(Math.sin(screen.rotation - lens.rotation)) <= Math.sin((5 * Math.PI) / 180);
+}
 
 /** 将 F 像投影到屏面。沿屏面平移只影响覆盖范围，不影响对焦。 */
 function projectedFImage(
@@ -175,9 +179,8 @@ function projectedFImage(
   if (!lens || !source || !image.real) return null;
   const centerWorld = localToWorld(lens, image.imageCenter);
   for (const screen of elements) {
-    if (screen.kind !== 'screen') continue;
+    if (screen.kind !== 'screen' || !screenAlignedWithLens(screen, lens)) continue;
     const rotationDelta = screen.rotation - lens.rotation;
-    if (Math.abs(Math.sin(rotationDelta)) > Math.sin((5 * Math.PI) / 180)) continue;
     const center = worldToLocal(screen, centerWorld);
     if (Math.abs(center.x) > tolerance) continue;
     const halfWidth = (screen.params.W ?? 10) / 2;

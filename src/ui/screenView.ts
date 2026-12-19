@@ -1,15 +1,11 @@
 /** F 像轮廓的屏幕正视预览；侧视光屏命中仍由追迹结果单独显示。 */
-import type { OpticalElement, ElementKind } from '../engine/elements.js';
-import { F_SOURCE_EDGES, worldToLocal } from '../engine/elements.js';
-import { computeFImage } from '../engine/image.js';
+import type { OpticalElement } from '../engine/elements.js';
+import { F_SOURCE_EDGES, dirToWorld, localToWorld, worldToLocal } from '../engine/elements.js';
+import { computeFImage, isLens, screenAlignedWithLens, SCREEN_TOLERANCE } from '../engine/image.js';
 import type { FImageResult } from '../engine/image.js';
+import type { TraceResult } from '../engine/trace.js';
 
 const NS = 'http://www.w3.org/2000/svg';
-
-function isLensKind(kind: ElementKind): boolean {
-  return kind === 'convex-lens' || kind === 'concave-lens'
-    || kind === 'plano-convex' || kind === 'plano-concave';
-}
 
 function svgNode(tag: string, attrs: Record<string, string>): SVGElement {
   const n = document.createElementNS(NS, tag);
@@ -21,35 +17,64 @@ const PANEL_W = 220;
 const PANEL_H = 150;
 const PADDING = 18;
 
+function focusHint(
+  elements: OpticalElement[],
+  lens: OpticalElement,
+  source: OpticalElement,
+  image: FImageResult,
+  hits: TraceResult['screenHitsBySource'],
+): { blurred: boolean; text: string } {
+  const screens = elements.filter((el) => el.kind === 'screen');
+  if (!screens.length) return { blurred: false, text: '添加光屏来接收实像。' };
+  const screen = screens.find((el) =>
+    hits.get(el.id)?.get(source.id)?.some((hit) => hit.lensId === lens.id));
+  if (!screen) return { blurred: false, text: '请将光屏移到透镜的出射光路上。' };
+  if (!screenAlignedWithLens(screen, lens)) {
+    return { blurred: false, text: '请先将光屏转到与透镜平行。' };
+  }
+
+  // 沿光屏法线对焦，转换到工作台坐标后再指示方向。
+  const center = worldToLocal(screen, localToWorld(lens, image.imageCenter));
+  if (Math.abs(center.x) <= SCREEN_TOLERANCE) {
+    return { blurred: false, text: '像面已对齐，请检查光屏覆盖范围和透镜口径。' };
+  }
+  const move = dirToWorld(screen, { x: center.x, y: 0 });
+  const horizontal = Math.abs(move.x) > 0.1 * Math.abs(center.x) ? (move.x > 0 ? '右' : '左') : '';
+  const vertical = Math.abs(move.y) > 0.1 * Math.abs(center.x) ? (move.y > 0 ? '上' : '下') : '';
+  return { blurred: true, text: `将光屏向${horizontal}${vertical}移动，像会变清晰。` };
+}
+
 export function renderScreenView(
   svg: SVGSVGElement,
   infoEl: HTMLElement,
   toggleBtn: HTMLButtonElement,
   elements: OpticalElement[],
   captured: boolean,
+  hits: TraceResult['screenHitsBySource'],
 ): void {
   const data: FImageResult = computeFImage(elements);
+  const lens = elements.find((el) => isLens(el.kind));
+  const fSource = elements.find((el) => el.kind === 'f-source');
 
-  if (!data.visible) {
+  if (!data.visible || !lens || !fSource) {
     svg.style.display = 'none';
-    const hasF = elements.some((e) => e.kind === 'f-source');
-    const hasLens = elements.some((e) => isLensKind(e.kind));
-    const lens = elements.find((e) => isLensKind(e.kind));
-    const fSource = elements.find((e) => e.kind === 'f-source');
     const u = lens && fSource ? -worldToLocal(lens, fSource.position).x : null;
     const f = lens ? Math.abs(lens.params.f ?? 10) : 0;
     infoEl.innerHTML = u !== null && Math.abs(u - f) < 1e-6
       ? '<p class="hint">F 光源位于焦点：出射光平行，像在无穷远，光屏无法接到像。等大倒立实像应放在 u = v = 2f。</p>'
-      : !hasF && !hasLens
+      : !fSource && !lens
       ? '<p class="hint">添加 F 光源和透镜后显示屏上成像。</p>'
-      : !hasF ? '<p class="hint">添加 F 光源后显示成像预览。</p>'
+      : !fSource ? '<p class="hint">添加 F 光源后显示成像预览。</p>'
+      : lens ? '<p class="hint">请将 F 光源放在透镜的入射侧。</p>'
       : '<p class="hint">添加透镜后显示成像预览。</p>';
-    toggleBtn.disabled = !hasLens;
+    toggleBtn.disabled = !lens;
     toggleBtn.textContent = '切换凸/凹透镜';
     return;
   }
 
   svg.style.display = '';
+  const hint = data.real && !captured ? focusHint(elements, lens, fSource, data, hits) : null;
+  const state = captured ? 'sv-captured' : hint?.blurred ? 'sv-blurred' : 'sv-theoretical';
 
   // 计算像点包围盒，缩放适配面板
   let maxY = 0, maxX = 0;
@@ -62,7 +87,7 @@ export function renderScreenView(
   const fit = Math.min(
     maxY > 0.01 ? halfH / maxY : 10,
     maxX > 0.01 ? halfW / maxX : 10,
-    6,
+    13,
   );
 
   const cx = PANEL_W / 2;
@@ -90,14 +115,14 @@ export function renderScreenView(
   }
   svg.appendChild(svgNode('path', {
     d, fill: 'none',
-    class: `sv-f ${captured ? 'sv-captured' : 'sv-theoretical'}`,
+    class: `sv-f ${state}`,
   }));
 
   // 像点标记
   for (const pt of px) {
     svg.appendChild(svgNode('circle', {
       cx: pt.x.toFixed(1), cy: pt.y.toFixed(1), r: '2',
-      class: `sv-dot ${captured ? 'sv-captured' : 'sv-theoretical'}`,
+      class: `sv-dot ${state}`,
     }));
   }
 
@@ -105,17 +130,15 @@ export function renderScreenView(
   const m = data.magnification;
   const sizeText = m > 1.02 ? '放大' : m < 0.98 ? '缩小' : '等大';
   const dirText = data.inverted ? '倒立' : '正立';
-  const statusText = captured
-    ? '屏上实像（五条独立光线均命中）'
-    : data.real ? '理论实像（当前光屏未捕获）' : '理论虚像（光屏不可接收）';
+  const statusText = captured ? '屏上实像清晰' : hint?.blurred ? '有模糊的实像' : '';
   infoEl.innerHTML =
-    `<span class="sv-desc">${statusText}</span>` +
-    `<span class="sv-mag">${dirText}、${sizeText} · m = ${m.toFixed(2)}×</span>` +
-    '<small class="sv-note">此处为屏幕正视预览。光屏完整接收实像时，工作台会显示 F 轮廓。</small>';
+    `<div class="sv-properties"><strong>${dirText}</strong><strong>${sizeText}</strong><strong>${data.real ? '实像' : '虚像'}</strong></div>` +
+    `<span class="sv-mag">放大率 ${m.toFixed(2)}×</span>` +
+    (statusText ? `<strong class="sv-desc ${state}">${statusText}</strong>` : '') +
+    (captured ? '' : `<span class="sv-note">${hint?.text ?? '虚像无法用光屏接收。'}</span>`);
 
   // 切换按钮
   toggleBtn.disabled = false;
-  const lens = elements.find((e) => isLensKind(e.kind))!;
   const lensKind = lens.kind;
   const isConvex = lensKind === 'convex-lens' || lensKind === 'plano-convex';
   toggleBtn.textContent = isConvex ? '切换为凹透镜' : '切换为凸透镜';

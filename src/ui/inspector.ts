@@ -3,7 +3,7 @@ import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import type { ElementKind, OpticalElement, ParamMeta } from '../engine/elements.js';
 import {
-  ELEMENT_DEFS, SOURCE_DEFS, elementLabel, emitRays, refractionReading, prismDeviation,
+  ELEMENT_DEFS, SOURCE_DEFS, F_APERTURE_SAMPLES, elementLabel, emitRays, refractionReading, prismDeviation,
   maxLensAperture,
 } from '../engine/elements.js';
 import type { RefractionReading } from '../engine/elements.js';
@@ -279,11 +279,14 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
 
   if (el.kind === 'f-source') {
     const w = p.wavelength ?? 0;
-    return `<div>F 光源：从 5 个关键顶点各发 1 条光线，用于研究像的方向和大小。</div>
+    return `<div>F 光源有 5 个物点。每个物点向透镜口径内的 ${F_APERTURE_SAMPLES} 个位置发光，同一物点的光线在像面会聚。</div>
       <div>波长：${w > 0 ? `${fmt(w)} nm（单色光）` : '白光（多个代表波长）'}</div>
       <div>高度：${fmt(p.height ?? 4)} cm</div>`;
   }
 
+  if (el.kind === 'blocker') {
+    return `<div>遮光板长 ${fmt(p.L ?? 4)} cm。光线遇到遮光板后停止传播。</div>`;
+  }
   if (el.kind === 'screen') {
     const hits = screenHits?.get(el.id) ?? [];
     let html = `<div>光屏宽度 ${fmt(p.W ?? 10)} cm</div>`;

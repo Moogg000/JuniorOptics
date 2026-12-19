@@ -112,6 +112,17 @@ export function createElementNode(el: OpticalElement, s: number): SVGGElement {
       }));
       break;
     }
+    case 'blocker': {
+      const height = (p.L ?? 4) * s;
+      g.appendChild(node('rect', {
+        class: 'body blocker-body', x: '-5', y: String(-height / 2),
+        width: '10', height: String(height), rx: '2',
+      }));
+      for (let y = -height / 2 + 7; y < height / 2; y += 9) {
+        g.appendChild(node('line', { class: 'hatch', x1: '-3', x2: '3', y1: String(y), y2: String(y - 4) }));
+      }
+      break;
+    }
     case 'screen': {
       const W = p.W ?? 10;
       g.appendChild(node('line', {

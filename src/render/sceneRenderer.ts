@@ -76,26 +76,44 @@ const rayNodes: SVGLineElement[] = [];
  * 这样 CSS transition 才能作用于端点与颜色，拖动元件时光路更平滑。
  */
 export function drawSegments(g: SVGGElement, segments: Segment[]): void {
-  for (let i = 0; i < segments.length; i++) {
+  // 侧视图中重合的 F 光路只画一次，保留色散后分开的线段。
+  const fPaths = new Map<string, number>();
+  const visible: Segment[] = [];
+  for (const segment of segments) {
+    if (segment.fPoint !== undefined) {
+      const { a, b } = segment;
+      const key = [a.x, a.y, b.x, b.y].map((n) => n.toFixed(5)).join(',');
+      const previous = fPaths.get(key);
+      if (previous !== undefined) {
+        if (visible[previous].wavelength && visible[previous].wavelength !== segment.wavelength) {
+          visible[previous] = { ...segment, wavelength: 0 };
+        }
+        continue;
+      }
+      fPaths.set(key, visible.length);
+    }
+    visible.push(segment);
+  }
+  for (let i = 0; i < visible.length; i++) {
     let line = rayNodes[i];
     if (!line || !line.isConnected) {
       line = node('line', { class: 'ray' }) as SVGLineElement;
       g.appendChild(line);
       rayNodes[i] = line;
     }
-    const s = segments[i];
+    const s = visible[i];
     const a = toPx(s.a);
     const b = toPx(s.b);
     line.setAttribute('x1', a.x.toFixed(2));
     line.setAttribute('y1', a.y.toFixed(2));
     line.setAttribute('x2', b.x.toFixed(2));
     line.setAttribute('y2', b.y.toFixed(2));
-    line.setAttribute('stroke', wavelengthToColor(s.wavelength));
-    line.setAttribute('stroke-width', '1.6');
-    line.setAttribute('stroke-opacity', String(Math.max(0.25, Math.min(1, s.intensity))));
+    line.setAttribute('stroke', s.wavelength === 0 ? '#b76a22' : wavelengthToColor(s.wavelength));
+    line.setAttribute('stroke-width', s.fPoint === undefined ? '1.6' : '1.2');
+    line.setAttribute('stroke-opacity', String(s.fPoint === undefined ? Math.max(0.25, s.intensity) : 0.48 * s.intensity));
   }
-  for (let i = segments.length; i < rayNodes.length; i++) rayNodes[i].remove();
-  rayNodes.length = segments.length;
+  for (let i = visible.length; i < rayNodes.length; i++) rayNodes[i].remove();
+  rayNodes.length = visible.length;
 }
 
 export function drawImages(g: SVGGElement, images: ImageMarker[]): void {
@@ -114,12 +132,12 @@ export function drawImages(g: SVGGElement, images: ImageMarker[]): void {
   }
 }
 
-export function drawFImage(g: SVGGElement, points: Vec2[]): void {
+export function drawFImage(g: SVGGElement, points: Vec2[], brightness: number): void {
   const pixels = points.map(toPx);
   const path = F_SOURCE_EDGES.map(([a, b]) =>
-    `M ${pixels[a].x} ${pixels[a].y} L ${pixels[b].x} ${pixels[b].y}`,
+    `M ${pixels[a].x.toFixed(2)} ${pixels[a].y.toFixed(2)} L ${pixels[b].x.toFixed(2)} ${pixels[b].y.toFixed(2)}`,
   ).join(' ');
-  g.appendChild(node('path', { d: path, class: 'screen-f-image' }));
+  g.appendChild(node('path', { d: path, class: 'screen-f-image', opacity: String(brightness) }));
 }
 
 /** 光屏命中点：若命中集中则高亮为实像 */
@@ -132,13 +150,15 @@ export function drawScreenHits(
   for (const [id, pts] of hits) {
     const el = elements.find((e) => e.id === id);
     if (!el) continue;
-    const hitsByRayId = new Map<string, ScreenRayHit[]>();
+    const bundles = new Map<string, ScreenRayHit[]>();
     for (const hit of pts) {
-      const rayHits = hitsByRayId.get(hit.rayId) ?? [];
+      // 同一物点会聚的多条采样光线共用一个标记，离焦时仍按位置分别显示。
+      const key = hit.fPoint === undefined ? hit.rayId : `${hit.sourceId}::F${hit.fPoint}`;
+      const rayHits = bundles.get(key) ?? [];
       rayHits.push(hit);
-      hitsByRayId.set(hit.rayId, rayHits);
+      bundles.set(key, rayHits);
     }
-    for (const [rayId, rayHits] of hitsByRayId) {
+    for (const rayHits of bundles.values()) {
       const positionGroups: ScreenRayHit[][] = [];
       for (const hit of rayHits) {
         const group = positionGroups.find((candidate) =>
@@ -151,6 +171,7 @@ export function drawScreenHits(
       }
 
       for (const group of positionGroups) {
+        const { rayId, fPoint } = group[0];
         const wavelengths = new Set(group.map((hit) => hit.wavelength));
         if (wavelengths.size > 1) {
           const point = group.reduce(
@@ -170,7 +191,7 @@ export function drawScreenHits(
           continue;
         }
 
-        for (const hit of group) {
+        for (const hit of fPoint === undefined ? group : [group[0]]) {
           const p = toPx(hit.point);
           g.appendChild(node('circle', {
             cx: p.x.toFixed(2), cy: p.y.toFixed(2), r: '2.5', class: 'screen-hit',

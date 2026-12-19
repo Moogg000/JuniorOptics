@@ -25,7 +25,7 @@ const {
   refractiveIndex, reflect, refract,
   decodeScene, encodeScene, decodeScenePayload, sanitizeSceneData,
   viewBox, zoomAt, panView, clampScale, MIN_SCALE, MAX_SCALE,
-  F_SOURCE_POINTS, F_SOURCE_EDGES, computeFImage, defaultParams,
+  F_SOURCE_POINTS, F_SOURCE_EDGES, F_APERTURE_SAMPLES, computeFImage, measureFScreen, defaultParams,
   intersect, propagate, pointInPolygon, escapeCsvCell, screenHitStatistics,
   screenCapturesFImage, screenCapturesImage, sanitizeRecords, MAX_SCENE_ELEMENTS, MAX_SCENE_RECORDS,
   MAX_OBSERVATION_LENGTH, MAX_SCENE_HASH_LENGTH, ELEMENT_DEFS, PRESETS,
@@ -203,16 +203,16 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
     rotation: 0, params: { W: 10 },
   };
   const whiteScreenHits = traceScene([fs, lens, screen]).screenHits.get(screen.id) ?? [];
-  ok(whiteScreenHits.length === 30 &&
-    new Set(whiteScreenHits.map((hit) => hit.rayId)).size === 5 &&
+  ok(whiteScreenHits.length === 30 * F_APERTURE_SAMPLES &&
+    new Set(whiteScreenHits.map((hit) => hit.rayId)).size === 5 * F_APERTURE_SAMPLES &&
     new Set(whiteScreenHits.map((hit) => hit.wavelength)).size === 6,
-  'white F screen trace retains every wavelength hit across five shared geometry ids');
+  'white F screen trace retains each wavelength for all sampled rays');
   const monoScreenHits = traceScene([
     { ...fs, params: { ...fs.params, wavelength: 550 } }, lens, screen,
   ]).screenHits.get(screen.id) ?? [];
-  ok(monoScreenHits.length === 5 && new Set(monoScreenHits.map((hit) => hit.rayId)).size === 5 &&
+  ok(monoScreenHits.length === 5 * F_APERTURE_SAMPLES && new Set(monoScreenHits.map((hit) => hit.rayId)).size === 5 * F_APERTURE_SAMPLES &&
     monoScreenHits.every((hit) => hit.wavelength === 550),
-  'monochromatic F screen trace retains one hit per keypoint');
+  'monochromatic F screen trace retains all aperture samples');
 
   // u = 20, f = 10 → v = 20, m = -1（等大倒立实像）
   const img1 = computeFImage([fs, lens]);
@@ -414,10 +414,11 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
   ok(image.visible && close(image.imageCenter.y, -4), 'F image center follows off-axis source height');
   ok(screenCapturesFImage(setup, traced.screenHitsBySource), 'aligned screen and actual hits capture off-axis F image');
   const fHits = traced.screenHitsBySource.get(screen.id)?.get(fSource.id) ?? [];
-  ok(fHits.length === 5 && new Set(fHits.map((hit) => hit.rayId)).size === 5,
-    'F capture trace keeps five distinct keypoint ray ids');
+  ok(fHits.length === 5 * F_APERTURE_SAMPLES && new Set(fHits.map((hit) => hit.fPoint)).size === 5,
+    'F capture trace keeps five distinct keypoint groups');
   const duplicateHits = Array.from({ length: 5 }, (_, i) => ({
       rayId: geometryRayId(fSource.id, 0),
+      fPoint: 0,
       lensId: setup[1].id,
       point: fHits[i]?.point ?? { x: 16, y: -4 },
   }));
@@ -465,7 +466,7 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
   const shortSetup = [shortFSource, shortLens, shortScreen];
   const shortTrace = traceScene(shortSetup);
   const shortHits = shortTrace.screenHitsBySource.get(shortScreen.id)?.get(shortFSource.id) ?? [];
-  ok(shortHits.length === 30 && new Set(shortHits.map((hit) => hit.rayId)).size === 5 &&
+  ok(shortHits.length === 30 * F_APERTURE_SAMPLES && new Set(shortHits.map((hit) => hit.rayId)).size === 5 * F_APERTURE_SAMPLES &&
     screenCapturesFImage(shortSetup, shortTrace.screenHitsBySource),
   'f=2, D=1, h=0.5 admits all five F keypoints and their white wavelengths');
 }
@@ -488,7 +489,41 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
   const bypass = { ...fan, kind: 'point-source', position: { x: -32, y: 0.55 } };
   ok(!captures(bypass, nearScreen, narrow), 'a ray bypassing the lens cannot form an image');
   const smallF = { ...fan, kind: 'f-source', position: { x: -32, y: 0.3 }, params: { height: 0.5, wavelength: 550 } };
-  ok(!captures(smallF, nearScreen, narrow), 'a clipped F cannot be captured by direct light');
+  ok(captures(smallF, nearScreen, narrow), 'a narrow lens still receives rays from every F object point');
+}
+
+// 光屏读数取自各物点的光束，遮光板应与其他元件共用求交逻辑。
+{
+  const source = { id: 'F', kind: 'f-source', position: { x: -16, y: 0 }, rotation: 0, params: { height: 4, wavelength: 0 } };
+  const lens = { id: 'lens', kind: 'convex-lens', position: { x: 0, y: 0 }, rotation: 0, params: { f: 8, D: 4 } };
+  const screen = { id: 'screen', kind: 'screen', position: { x: 16, y: 0 }, rotation: 0, params: { W: 10 } };
+  const measure = (x, diameter = 4, boardY = 5, wavelength = 0) => {
+    const board = { id: 'board', kind: 'blocker', position: { x: 0, y: boardY }, rotation: 0, params: { L: 4 } };
+    const elements = [
+      { ...source, params: { ...source.params, wavelength } }, { ...lens, params: { f: 8, D: diameter } },
+      { ...screen, position: { x, y: 0 } }, board,
+    ];
+    return measureFScreen(elements, traceScene(elements).screenHitsBySource);
+  };
+  const focused = measure(16);
+  ok(focused.pointCounts.every((n) => n === F_APERTURE_SAMPLES && n > 2) &&
+    close(focused.spread, 0) && close(focused.brightness, 1), 'all five ray bundles converge at full brightness');
+  ok(measure(12).spread > measure(14).spread && measure(14).spread > measure(15).spread &&
+    close(measure(12).spread, measure(20).spread), 'continuous defocus is symmetric around the image plane');
+  ok(close(measure(12, 2).spread * 2, measure(12).spread) && close(measure(16, 2).brightness, 0.5),
+    'smaller aperture reduces both blur and transmitted light');
+  for (const side of [2, -2]) {
+    const half = measure(16, 4, side);
+    ok(half.pointCounts.every((n) => n === F_APERTURE_SAMPLES / 2) && close(half.brightness, 0.5) &&
+      half.outline.every((p, i) => close(p.y, focused.outline[i].y) && close(p.x, focused.outline[i].x)),
+      'half coverage preserves the entire sharp image with half the light');
+    ok(close(measure(16, 4, side, 550).brightness, half.brightness), 'white wavelength copies do not amplify brightness');
+  }
+  const dark = measure(16, 4, 0);
+  ok(dark.outline === null && dark.brightness === 0, 'full coverage absorbs all rays at the lens plane');
+  const board = { id: 'board', kind: 'blocker', position: { x: 8, y: 0 }, rotation: 0.1, params: { L: 6 } };
+  ok(!traceScene([source, board, lens, screen]).screenHits.has(screen.id), 'a rotated downstream board absorbs rays');
+  ok(decodeScenePayload(encodeScene([board]))?.elements[0].kind === 'blocker', 'sharing preserves the blocker');
 }
 
 // 19. 光屏光斑按集中度而非单纯命中数量判断

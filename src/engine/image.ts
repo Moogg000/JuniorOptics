@@ -1,9 +1,9 @@
 /** 像点计算与初中成像性质描述 */
 import { OpticalElement, LensKind, worldToLocal, localToWorld } from './elements.js';
-import { F_SOURCE_POINTS } from './elements.js';
+import { F_APERTURE_SAMPLES, F_SOURCE_POINTS, maxLensAperture } from './elements.js';
 import { rotate } from './vector.js';
 import type { Vec2 } from './vector.js';
-import { geometryRayId } from './ray.js';
+import { REPRESENTATIVE_WAVELENGTHS } from './dispersion.js';
 import type { ScreenRayHit } from './ray.js';
 
 export interface ImageMarker {
@@ -161,53 +161,78 @@ export function computeFImage(elements: OpticalElement[]): FImageResult {
 }
 
 export const SCREEN_TOLERANCE = 0.8; // cm
+export const F_FOCUS_SPREAD = 0.06; // cm，同一物点允许的光斑标准差
 type HitsBySource = Map<string, Map<string, ScreenRayHit[]>>;
 
 export function screenAlignedWithLens(screen: OpticalElement, lens: OpticalElement): boolean {
   return Math.abs(Math.sin(screen.rotation - lens.rotation)) <= Math.sin((5 * Math.PI) / 180);
 }
 
-/** 将 F 像投影到屏面。沿屏面平移只影响覆盖范围，不影响对焦。 */
-function projectedFImage(
-  elements: OpticalElement[],
-  tolerance: number,
-  hitsBySource?: HitsBySource,
-): Vec2[] | null {
-  const lens = elements.find((e) => isLens(e.kind));
-  const source = elements.find((e) => e.kind === 'f-source');
-  const image = computeFImage(elements);
-  if (!lens || !source || !image.real) return null;
-  const centerWorld = localToWorld(lens, image.imageCenter);
-  for (const screen of elements) {
-    if (screen.kind !== 'screen' || !screenAlignedWithLens(screen, lens)) continue;
-    const rotationDelta = screen.rotation - lens.rotation;
-    const center = worldToLocal(screen, centerWorld);
-    if (Math.abs(center.x) > tolerance) continue;
-    const halfWidth = (screen.params.W ?? 10) / 2;
-    const expectedY = image.imagePoints.map((point) => center.y + point.y * Math.cos(rotationDelta));
-    if (expectedY.some((y) => Math.abs(y) > halfWidth)) continue;
-
-    if (hitsBySource) {
-      const hits = hitsBySource.get(screen.id)?.get(source.id) ?? [];
-      const captured = expectedY.every((y, index) => hits.some((hit) => {
-        if (hit.lensId !== lens.id || hit.rayId !== geometryRayId(source.id, index)) return false;
-        const local = worldToLocal(screen, hit.point);
-        return Math.abs(local.x) <= 1e-6 && Math.abs(local.y - y) <= tolerance;
-      }));
-      if (!captured) continue;
-    }
-    const origin = localToWorld(screen, { x: 0, y: center.y });
-    return image.imagePoints.map((point) => {
-      const offset = rotate(point, lens.rotation);
-      return { x: origin.x + offset.x, y: origin.y + offset.y };
-    });
-  }
-  return null;
+export interface FScreenReading {
+  screen: OpticalElement;
+  /** 同一物点的光斑标准差（cm），不把物点之间的距离算成模糊。 */
+  spread: number;
+  brightness: number;
+  pointCounts: number[];
+  outline: Vec2[] | null;
 }
 
-/** 判断理论 F 像几何上是否落在光屏范围内，不验证透镜口径裁切。 */
+function expectedHeights(lens: OpticalElement, screen: OpticalElement, image: FImageResult): number[] {
+  const center = worldToLocal(screen, localToWorld(lens, image.imageCenter));
+  const projection = Math.cos(screen.rotation - lens.rotation);
+  return image.imagePoints.map((pt) => center.y + pt.y * projection);
+}
+
+function fitsScreen(lens: OpticalElement, screen: OpticalElement, image: FImageResult, tolerance: number): boolean {
+  const center = worldToLocal(screen, localToWorld(lens, image.imageCenter));
+  return screenAlignedWithLens(screen, lens) && Math.abs(center.x) <= tolerance &&
+    expectedHeights(lens, screen, image).every((y) => Math.abs(y) <= (screen.params.W ?? 10) / 2 + 1e-8);
+}
+
 export function fImageFitsScreen(elements: OpticalElement[], tolerance = SCREEN_TOLERANCE): boolean {
-  return projectedFImage(elements, tolerance) !== null;
+  const lens = elements.find((el) => isLens(el.kind));
+  const image = computeFImage(elements);
+  return !!lens && image.real && elements.some((screen) =>
+    screen.kind === 'screen' && fitsScreen(lens, screen, image, tolerance));
+}
+
+/** 多块光屏时优先显示清晰的像，否则选择接收到光线最多的一块。 */
+export function measureFScreen(
+  elements: OpticalElement[],
+  hits: HitsBySource,
+  tolerance = SCREEN_TOLERANCE,
+): FScreenReading | null {
+  const lens = elements.find((el) => isLens(el.kind));
+  const source = elements.find((el) => el.kind === 'f-source');
+  const image = computeFImage(elements);
+  if (!source || !lens || !image.real) return null;
+  const wavelengths = source.params.wavelength > 0 ? 1 : REPRESENTATIVE_WAVELENGTHS.length;
+  const aperture = Math.min(1, (lens.params.D ?? 6) / maxLensAperture(lens.params.f ?? 10));
+  let best: FScreenReading | null = null;
+  for (const screen of elements) {
+    if (screen.kind !== 'screen') continue;
+    const groups = F_SOURCE_POINTS.map(() => [] as ScreenRayHit[]);
+    for (const hit of hits.get(screen.id)?.get(source.id) ?? []) {
+      if (hit.lensId === lens.id && hit.fPoint !== undefined) groups[hit.fPoint]?.push(hit);
+    }
+    const pointCounts = groups.map((group) => new Set(group.map((hit) => hit.rayId)).size);
+    const heights = groups.map((group) => group.map((hit) => worldToLocal(screen, hit.point).y));
+    const means = heights.map((ys) => ys.reduce((sum, y) => sum + y, 0) / Math.max(1, ys.length));
+    const count = groups.reduce((sum, group) => sum + group.length, 0);
+    const variance = heights.reduce((sum, ys, i) =>
+      sum + ys.reduce((total, y) => total + (y - means[i]) ** 2, 0), 0);
+    const spread = Math.sqrt(variance / Math.max(1, count));
+    const brightness = aperture * count / (groups.length * F_APERTURE_SAMPLES * wavelengths);
+    const expected = expectedHeights(lens, screen, image);
+    const sharp = fitsScreen(lens, screen, image, tolerance) && spread <= F_FOCUS_SPREAD &&
+      pointCounts.every((n, i) => n >= 2 && Math.abs(means[i] - expected[i]) <= tolerance);
+    const outline = sharp ? image.imagePoints.map((pt, i) =>
+      localToWorld(screen, { x: pt.x * Math.cos(screen.rotation - lens.rotation), y: means[i] })) : null;
+    const reading = { screen, spread, brightness, pointCounts, outline };
+    if (sharp) return reading;
+    if (!best || brightness > best.brightness) best = reading;
+  }
+  return best;
 }
 
 export function capturedFImagePoints(
@@ -215,16 +240,15 @@ export function capturedFImagePoints(
   hits: HitsBySource,
   tolerance = SCREEN_TOLERANCE,
 ): Vec2[] | null {
-  return projectedFImage(elements, tolerance, hits);
+  return measureFScreen(elements, hits, tolerance)?.outline ?? null;
 }
 
-/** 判断 F 像是否落在光屏上，且五个关键点均有真实光线命中。 */
 export function screenCapturesFImage(
   elements: OpticalElement[],
-  screenHitsBySource: HitsBySource,
+  hits: HitsBySource,
   tolerance = SCREEN_TOLERANCE,
 ): boolean {
-  return capturedFImagePoints(elements, screenHitsBySource, tolerance) !== null;
+  return capturedFImagePoints(elements, hits, tolerance) !== null;
 }
 
 /** 实验记录与工作台共用首个物体和透镜的成像判定。 */

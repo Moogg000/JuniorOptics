@@ -145,6 +145,9 @@ h3 { font-size: 13px; margin: 8px 0; }
 .element .source-ring { fill: none; stroke: var(--accent); stroke-width: 1; opacity: 0.5; }
 .element .source-bar { stroke: var(--accent); stroke-width: 4; stroke-linecap: round; }
 .element-screen .screen-body { stroke: var(--ink); stroke-width: 4; }
+.element-blocker .blocker-body { fill: #45423e; stroke: #262522; }
+.element-blocker.selected .blocker-body { fill: #45423e; stroke: var(--accent); }
+.element-blocker .hatch { stroke: #e8decb; pointer-events: none; }
 
 /* 像点 */
 .image-marker { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
@@ -289,7 +292,7 @@ dialog { border:1px solid var(--line); border-radius:8px; color:var(--ink); } kb
 .sv-axis { stroke: var(--line); stroke-width: 1; stroke-dasharray: 4 3; }
 .sv-f { stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .sv-f.sv-captured { stroke: var(--accent-2); }
-.sv-f.sv-blurred { stroke: var(--accent-2); stroke-width: 4; filter: blur(2px); }
+.sv-f.sv-blurred { stroke: var(--accent-2); }
 .sv-dot.sv-blurred { display: none; }
 .sv-f.sv-theoretical { stroke: var(--muted); stroke-dasharray: 6 4; opacity: 0.8; }
 .sv-dot.sv-captured { fill: var(--accent-2); }
@@ -311,6 +314,13 @@ dialog { border:1px solid var(--line); border-radius:8px; color:var(--ink); } kb
 }
 .sv-properties strong + strong { border-left: 1px solid var(--line); }
 .sv-mag { font-variant-numeric: tabular-nums; color: #625b51; }
+.sv-light { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.sv-light meter { width: 0; flex: 1; height: 14px; }
+.sv-light meter::-webkit-meter-optimum-value { background: #168675; }
+.sv-light b { min-width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
+.blocker-actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; margin: 7px 0; }
+.blocker-actions button { border: 1px solid var(--line); border-radius: 5px; padding: 6px 2px; background: white; color: var(--ink); cursor: pointer; }
+.blocker-actions button:hover { border-color: var(--accent-2); }
 .sv-desc { padding-top: 7px; border-top: 1px solid var(--line); font-size: 15px; color: #087064; }
 .sv-desc.sv-blurred { color: var(--accent); }
 .sv-note { text-wrap: balance; }

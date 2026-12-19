@@ -7,7 +7,7 @@ export const TOOL_GROUPS: Array<{ title: string; tools: ElementKind[] }> = [
   { title: '面镜', tools: ['plane-mirror', 'concave-mirror', 'convex-mirror'] },
   { title: '透明介质', tools: ['glass-block', 'prism'] },
   { title: '光源', tools: ['point-source', 'fan-source', 'parallel-source', 'f-source'] },
-  { title: '观察', tools: ['screen'] },
+  { title: '观察', tools: ['screen', 'blocker'] },
 ];
 
 export function buildToolbox(container: HTMLElement, onAdd: (kind: ElementKind) => void): void {

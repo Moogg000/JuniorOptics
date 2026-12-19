@@ -2,7 +2,7 @@
 import type { ElementKind, OpticalElement } from './engine/elements.js';
 import {
   defaultParams, elementLabel, localToWorld, worldToLocal, maxLensAperture,
-  MAX_PARAXIAL_ANGLE_DEG, SOURCE_DEFS, F_SOURCE_POINTS, emitRays, intersect,
+  MAX_PARAXIAL_ANGLE_DEG, SOURCE_DEFS, F_APERTURE_SAMPLES, intersect,
 } from './engine/elements.js';
 import type { Vec2 } from './engine/vector.js';
 import { add, normalize, scale, sub } from './engine/vector.js';
@@ -10,9 +10,9 @@ import type { Segment } from './engine/ray.js';
 import { traceScene } from './engine/trace.js';
 import {
   computeImages, isLens, objectDistance, imageDistance, axialPoint, lensImageDescription,
-  fImageFitsScreen, capturedFImagePoints, screenCapturesImage,
+  measureFScreen, screenCapturesImage,
 } from './engine/image.js';
-import type { ImageMarker } from './engine/image.js';
+import type { FScreenReading, ImageMarker } from './engine/image.js';
 import {
   encodeScene, decodeScenePayload, nextId, escapeCsvCell,
   MAX_OBSERVATION_LENGTH, MAX_SCENE_RECORDS, MAX_SCENE_ELEMENTS, sanitizeObservation,
@@ -179,7 +179,7 @@ function snapToAxis(p: Vec2): { pos: Vec2; snapped: 'axis' | null } {
 }
 
 /** 课堂对齐辅助：接近元件中心、焦点或 2F 时显示并吸附。 */
-function snapToOpticalGuide(el: OpticalElement, raw: Vec2): { pos: Vec2; hint: string | null } {
+function snapToOpticalGuide(el: OpticalElement, raw: Vec2): { pos: Vec2; hint: string | null; lockHeight?: boolean } {
   if (el.kind === 'screen' || el.kind === 'f-source' || isLens(el.kind)) return { pos: raw, hint: null };
   const lens = elements.find((candidate) => isLens(candidate.kind));
   if (!lens) return { pos: raw, hint: null };
@@ -187,6 +187,14 @@ function snapToOpticalGuide(el: OpticalElement, raw: Vec2): { pos: Vec2; hint: s
   const targets = [-2 * f, -f, 0, f, 2 * f];
   const nearest = targets.reduce((best, x) => Math.abs(local.x - x) < Math.abs(local.x - best) ? x : best, targets[0]);
   if (Math.abs(local.x - nearest) > 0.45) return { pos: raw, hint: null };
+  if (el.kind === 'blocker' && nearest === 0 && Math.abs(Math.sin(el.rotation - lens.rotation)) < 1e-6) {
+    const halfLength = (el.params.L ?? 4) / 2;
+    const edgeOffset = Math.abs(local.y) - halfLength;
+    if (Math.abs(edgeOffset) <= Math.min(SNAP, halfLength / 2)) {
+      const y = Math.sign(local.y) * halfLength;
+      return { pos: localToWorld(lens, { x: 0, y }), hint: '遮光板边缘已对齐光心', lockHeight: true };
+    }
+  }
   const label = nearest === 0 ? '透镜光心' : `${nearest < 0 ? '物方' : '像方'} ${Math.abs(nearest) === f ? 'F' : '2F'}`;
   return { pos: localToWorld(lens, { x: nearest, y: local.y }), hint: `辅助对齐：${label}` };
 }
@@ -390,17 +398,20 @@ function renderOptics(): void {
   const result = traceScene(elements);
   drawSegments(raysGroup, result.segments);
   const images = computeImages(elements);
-  drawImages(imagesGroup, images);
+  const reading = measureFScreen(elements, result.screenHitsBySource);
+  const firstLens = elements.find((el) => isLens(el.kind));
+  const blocked = reading?.brightness === 0 && elements.some((el) => el.kind === 'blocker');
+  drawImages(imagesGroup, blocked
+    ? images.filter((image) => image.elementId !== firstLens?.id) : images);
   drawScreenHits(screenGroup, result.screenHits, elements);
   drawPrincipalRays();
-  const outline = capturedFImagePoints(elements, result.screenHitsBySource);
-  if (outline) drawFImage(screenGroup, outline);
+  if (reading?.outline) drawFImage(screenGroup, reading.outline, reading.brightness);
   const sel = findEl(selectedId);
   renderCalc(calcEl, sel ?? null, elements, images, result.screenHits);
   drawOverlay(images, result.segments);
-  renderScreenView(screenViewSvg, screenViewInfo, toggleLensBtn, elements, !!outline, result.screenHitsBySource);
+  renderScreenView(screenViewSvg, screenViewInfo, toggleLensBtn, elements, reading);
   updateShareUrl();
-  renderTaskCard(!!outline);
+  renderTaskCard(reading);
   renderRecords();
 }
 
@@ -427,13 +438,24 @@ function drawPrincipalRays(): void {
     : null;
   const image = imageLocal ? localToWorld(lens, imageLocal) : null;
   const origin = source.position;
-  const lineWorld = (a: Vec2, b: Vec2) => principalGroup.appendChild(svgEl('line', {
-    x1: toPx(a).x.toFixed(2),
-    y1: toPx(a).y.toFixed(2),
-    x2: toPx(b).x.toFixed(2),
-    y2: toPx(b).y.toFixed(2),
-    class: 'principal-ray',
-  }));
+  const boards = elements.filter((el) => el.kind === 'blocker');
+  const lineWorld = (a: Vec2, b: Vec2): boolean => {
+    const dir = normalize(sub(b, a));
+    const ray = { origin: a, dir, rayId: 'principal', wavelength: 550, depth: 0, intensity: 1 };
+    let end = b;
+    for (const board of boards) {
+      const hit = intersect(board, ray);
+      if (hit && hit.distance <= Math.hypot(end.x - a.x, end.y - a.y) + 1e-8) end = hit.point;
+    }
+    principalGroup.appendChild(svgEl('line', {
+      x1: toPx(a).x.toFixed(2),
+      y1: toPx(a).y.toFixed(2),
+      x2: toPx(end).x.toFixed(2),
+      y2: toPx(end).y.toFixed(2),
+      class: 'principal-ray',
+    }));
+    return end === b;
+  };
   const extensionWorld = (a: Vec2, b: Vec2) => principalGroup.appendChild(svgEl('line', {
     x1: toPx(a).x.toFixed(2),
     y1: toPx(a).y.toFixed(2),
@@ -451,8 +473,7 @@ function drawPrincipalRays(): void {
     const hitHeights = [originLocal.y, originLocal.y * 0.5, originLocal.y * -0.5];
     for (const height of hitHeights) {
       const hit = localToWorld(lens, { x: 0, y: height });
-      lineWorld(origin, hit);
-      lineWorld(hit, atAxisFar(1, height));
+      if (lineWorld(origin, hit)) lineWorld(hit, atAxisFar(1, height));
     }
     return;
   }
@@ -465,7 +486,7 @@ function drawPrincipalRays(): void {
     ];
     for (const hit of rayHits) {
       const hitLocal = worldToLocal(lens, hit);
-      lineWorld(origin, hit);
+      if (!lineWorld(origin, hit)) continue;
       const away = normalize(sub(hitLocal, worldToLocal(lens, image)));
       const farLocal = add(hitLocal, scale(away, 60));
       const far = localToWorld(lens, farLocal);
@@ -477,11 +498,9 @@ function drawPrincipalRays(): void {
 
   // 实像：第一条平行主轴，第二条过光心，第三条过物方焦点后平行。
   const hitParallel = localToWorld(lens, { x: 0, y: originLocal.y });
-  lineWorld(origin, hitParallel);
-  if (image) lineWorld(hitParallel, image);
+  if (lineWorld(origin, hitParallel) && image) lineWorld(hitParallel, image);
 
-  lineWorld(origin, center);
-  if (image) lineWorld(center, image);
+  if (lineWorld(origin, center) && image) lineWorld(center, image);
 
   if (fSigned > 0) {
     const focusLocal = { x: -f, y: 0 };
@@ -490,13 +509,11 @@ function drawPrincipalRays(): void {
       const t = -originLocal.x / localDir.x;
       const hitLocal = add(originLocal, scale(localDir, t));
       const hit = localToWorld(lens, hitLocal);
-      lineWorld(origin, hit);
-      lineWorld(hit, atAxisFar(1, hitLocal.y));
+      if (lineWorld(origin, hit)) lineWorld(hit, atAxisFar(1, hitLocal.y));
     }
   } else {
     const hit = localToWorld(lens, { x: 0, y: originLocal.y });
-    lineWorld(origin, hit);
-    lineWorld(hit, atAxisFar(1, originLocal.y));
+    if (lineWorld(origin, hit)) lineWorld(hit, atAxisFar(1, originLocal.y));
   }
 }
 
@@ -567,23 +584,57 @@ function redo(): void {
   const next = historyStack.redo(currentSnapshot());
   if (next) replaceWithPayload(next.value.scene, next.value.preset, next.value.selectedId);
 }
-function renderTaskCard(fImageCaptured: boolean): void {
+let prediction = '';
+
+function positionBlocker(board: OpticalElement, lens: OpticalElement, side: string): void {
+  saveHistory();
+  const diameter = lens.params.D ?? 4;
+  const positions: Record<string, number> = { away: diameter + 1, upper: diameter / 2, lower: -diameter / 2, full: 0 };
+  board.params.L = diameter;
+  board.position = constrainScenePosition(localToWorld(lens, { x: 0, y: positions[side] }));
+  board.rotation = lens.rotation;
+  rebuildNode(board);
+  select(board.id);
+  selectInspectorTab('image');
+  updateShareUrl();
+}
+
+function renderBlockerTask(lens: OpticalElement, board: OpticalElement, reading: FScreenReading | null): void {
+  const choices = ['只剩上半部', '只剩下半部', '完整但变暗', '完全消失'];
+  const ask = reading?.outline && reading.brightness === 1;
+  const half = reading?.outline && reading.pointCounts.every((n) => n === F_APERTURE_SAMPLES / 2);
+  const result = half ? '每个物点仍有一半光线通过透镜，像完整但变暗。' : '拖动遮光板，比较像的完整性和亮度。';
+  taskCardEl.innerHTML = `<strong>半遮挡实验</strong>` +
+    (ask ? `<div>遮住透镜上半片，像会怎样？选择预测后观察。</div>
+      <div class="blocker-actions">${choices.map((choice, i) => `<button data-predict="${i}">${choice}</button>`).join('')}</div>`
+      : `<div>${half && prediction ? `你的预测是「${prediction}」。` : ''}${result}</div>`) +
+    `<div class="blocker-actions">
+      <button data-cover="upper">遮住上半片</button><button data-cover="lower">遮住下半片</button>
+      <button data-cover="full">全部遮住</button><button data-cover="away">移开遮光板</button>
+    </div>`;
+  taskCardEl.querySelectorAll('button').forEach((button) => {
+    button.addEventListener('click', () => {
+      if (button.dataset.predict !== undefined) prediction = choices[Number(button.dataset.predict)];
+      else prediction = '';
+      positionBlocker(board, lens, button.dataset.cover ?? 'upper');
+    });
+  });
+}
+
+function renderTaskCard(reading: FScreenReading | null): void {
   const preset = PRESETS.find((p) => p.id === activePreset) ?? PRESETS[4];
-  const lens = elements.find((e) => isLens(e.kind)); const src = elements.find((e) => e.kind === 'f-source'); const screen = elements.find((e) => e.kind === 'screen');
+  const lens = elements.find((e) => isLens(e.kind));
+  const src = elements.find((e) => e.kind === 'f-source');
+  const board = elements.find((e) => e.kind === 'blocker');
+  if (preset.id === 'half-lens' && lens && board && src) {
+    renderBlockerTask(lens, board, reading);
+    return;
+  }
   const f = lens?.params.f ?? 0;
   const atTwoF = !!lens && !!src && f > 0 &&
     Math.abs(objectDistance(lens, src.position) - 2 * f) < 0.6;
-  const done = preset.id === 'lens' && atTwoF && fImageCaptured;
-  const passedRayIds = lens && src
-    ? new Set(emitRays(src)
-      .filter((ray) => intersect(lens, ray) !== null)
-      .map((ray) => ray.rayId))
-    : new Set<string>();
-  const apertureHint = preset.id === 'lens' && !done && atTwoF && !!screen &&
-    fImageFitsScreen(elements) && passedRayIds.size < F_SOURCE_POINTS.length
-    ? '<div class="hint">像面位置已对齐，但部分 F 光线被透镜口径挡住。降低 F 光源高度，或调整 F 光源朝向，让五个关键点的光线通过口径。</div>'
-    : '';
-  taskCardEl.innerHTML = `<strong>${preset.title}</strong><div>${preset.goal}</div><div class="hint">提示：${preset.hint}</div>${apertureHint}${done ? '<div class="task-done">✓ 已完成：u = v = 2f，得到倒立等大的清晰实像。</div><button id="task-restart">重新开始</button>' : ''}`;
+  const done = preset.id === 'lens' && atTwoF && reading?.outline;
+  taskCardEl.innerHTML = `<strong>${preset.title}</strong><div>${preset.goal}</div><div class="hint">提示：${preset.hint}</div>${done ? '<div class="task-done">✓ 已完成：u = v = 2f，得到倒立等大的清晰实像。</div><button id="task-restart">重新开始</button>' : ''}`;
   taskCardEl.querySelector('#task-restart')?.addEventListener('click', () => loadPreset(preset.id));
 }
 function renderRecords(): void {
@@ -730,6 +781,8 @@ function loadPreset(id: string): void {
   nodes.clear();
   records = [];
   activePreset = id;
+  prediction = '';
+  if (id === 'half-lens') selectInspectorTab('image');
   for (const p of preset.elements) {
     addElement(p.kind, { x: p.x, y: p.y }, 0, { ...defaultParams(p.kind), ...p.params }, false);
   }
@@ -1001,12 +1054,12 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
   const el = findEl(draggingId);
   if (!el) return;
   const raw = { x: cm.x + dragOffset.x, y: cm.y + dragOffset.y };
-  let guideSnap: { pos: Vec2; hint: string | null } = { pos: raw, hint: null };
+  let guideSnap: ReturnType<typeof snapToOpticalGuide> = { pos: raw, hint: null };
   if (!e.shiftKey) {
     const fSnap = snapFImageDistance(el, raw);
     guideSnap = fSnap.hint ? fSnap : snapToOpticalGuide(el, fSnap.pos);
   }
-  const snapResult = e.shiftKey
+  const snapResult = e.shiftKey || guideSnap.lockHeight
     ? { pos: constrainScenePosition(guideSnap.pos), snapped: null }
     : snapToAxis(constrainScenePosition(guideSnap.pos));
   const pos = constrainScenePosition(snapResult.pos);
@@ -1134,11 +1187,13 @@ function loadInitial(): void {
   setPlacing(null);
 
   const data = decodeScenePayload(location.hash);
+  prediction = '';
   if (data) {
     records = data.records ?? [];
     activePreset = PRESETS.some((preset) => preset.id === data.activePreset)
       ? data.activePreset!
       : 'lens';
+    if (activePreset === 'half-lens') selectInspectorTab('image');
     for (const d of data.elements) {
       elements.push({
         id: d.id ?? nextId(), kind: d.kind,

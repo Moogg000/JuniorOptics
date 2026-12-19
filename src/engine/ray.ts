@@ -3,6 +3,8 @@ import type { Vec2 } from './vector.js';
 
 export interface Ray {
   sourceId?: string;
+  /** F 物点编号。不同孔径位置保留各自的 rayId。 */
+  fPoint?: number;
   /** 最近一次通过的透镜，区分成像光线和绕过口径的直射光。 */
   lensId?: string;
   /** 同一几何光线的各波长副本共享此 ID。 */
@@ -16,6 +18,8 @@ export interface Ray {
 
 export interface ScreenRayHit {
   rayId: string;
+  sourceId?: string;
+  fPoint?: number;
   lensId?: string;
   point: Vec2;
   wavelength: number;
@@ -27,6 +31,7 @@ export function geometryRayId(sourceId: string, index: number): string {
 
 /** 用于绘制的线段 */
 export interface Segment {
+  fPoint?: number;
   a: Vec2;
   b: Vec2;
   wavelength: number;

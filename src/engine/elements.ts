@@ -10,7 +10,7 @@ export type LensKind = 'convex-lens' | 'concave-lens' | 'plano-convex' | 'plano-
 export type MirrorKind = 'plane-mirror' | 'concave-mirror' | 'convex-mirror';
 export type ElementKind =
   | LensKind | MirrorKind | 'glass-block' | 'prism'
-  | 'point-source' | 'fan-source' | 'parallel-source' | 'f-source' | 'screen';
+  | 'point-source' | 'fan-source' | 'parallel-source' | 'f-source' | 'screen' | 'blocker';
 
 export type ElementParams = Record<string, number>;
 export const MAX_PARAXIAL_ANGLE_DEG = 10;
@@ -78,6 +78,7 @@ export function screenHitStatistics(screen: OpticalElement, hits: ScreenRayHit[]
 }
 
 /* ---------- F 光源形状 ---------- */
+export const F_APERTURE_SAMPLES = 12;
 /** F 形状的 5 个关键顶点（局部坐标，cm，y 向上，原点在 F 中心） */
 export const F_SOURCE_POINTS: Vec2[] = [
   { x: 0, y: -2 },     // P0: 竖笔底端
@@ -205,7 +206,7 @@ export function intersect(el: OpticalElement, ray: Ray): Hit | null {
     };
   }
 
-  if (el.kind === 'plane-mirror' || el.kind === 'screen') {
+  if (el.kind === 'plane-mirror' || el.kind === 'screen' || el.kind === 'blocker') {
     const half = (el.kind === 'screen' ? (p.W ?? 8) : (p.L ?? 8)) / 2;
     const h = segmentHit(localO, localD, half);
     if (!h) return null;
@@ -281,12 +282,13 @@ export function intersect(el: OpticalElement, ray: Ray): Hit | null {
 
 /* ---------- 光线行为 ---------- */
 function seg(a: Vec2, b: Vec2, ray: Ray): Segment {
-  return { a, b, wavelength: ray.wavelength, intensity: ray.intensity };
+  return { a, b, wavelength: ray.wavelength, intensity: ray.intensity, fPoint: ray.fPoint };
 }
 
 function nextRay(origin: Vec2, dir: Vec2, ray: Ray, lensId = ray.lensId): Ray {
   return {
     sourceId: ray.sourceId,
+    fPoint: ray.fPoint,
     lensId,
     rayId: ray.rayId,
     origin, dir, wavelength: ray.wavelength,
@@ -326,6 +328,10 @@ export function propagate(el: OpticalElement, ray: Ray, hit: Hit): PropagationRe
     segments.push(seg(ray.origin, entry, ray));
     rays.push(nextRay(entry, dirToWorld(el, dLocal), ray, el.id));
     return { segments, rays };
+  }
+
+  if (el.kind === 'blocker') {
+    return { segments: [seg(ray.origin, entry, ray)], rays: [] };
   }
 
   // 平面镜
@@ -511,14 +517,16 @@ export function prismDeviation(el: OpticalElement, ray: Ray): number | null {
 export function emitRays(
   el: OpticalElement,
   emissionAngle = el.rotation,
+  lens?: OpticalElement,
 ): Ray[] {
   const rays: Ray[] = [];
   const p = el.params;
   const white = !p.wavelength || p.wavelength <= 0;
   const wavelengths = white ? REPRESENTATIVE_WAVELENGTHS : [p.wavelength];
-  const pushRay = (index: number, origin: Vec2, dir: Vec2, wavelength: number): void => {
+  const pushRay = (index: number, origin: Vec2, dir: Vec2, wavelength: number, fPoint?: number): void => {
     rays.push({
       sourceId: el.id,
+      fPoint,
       rayId: geometryRayId(el.id, index),
       origin,
       dir,
@@ -564,13 +572,25 @@ export function emitRays(
   }
 
   if (el.kind === 'f-source') {
-    // F 光源：从 5 个关键顶点各发 1 条平行光，透镜后会聚成 F 的像
-    const h = p.height ?? 4;
-    const fs = h / 4; // F_SOURCE_POINTS 按 h=4 定义
+    const fs = (p.height ?? 4) / 4;
     const dir = { x: Math.cos(emissionAngle), y: Math.sin(emissionAngle) };
+    const center = lens && worldToLocal(lens, el.position);
     for (const [i, pt] of F_SOURCE_POINTS.entries()) {
-      const origin = add(el.position, rotate({ x: pt.x * fs, y: pt.y * fs }, el.rotation));
-      for (const w of wavelengths) pushRay(i, origin, dir, w);
+      const offset = rotate(scale(pt, fs), el.rotation);
+      if (!lens || !center || Math.abs(center.x) < 1e-6 || dot(sub(lens.position, el.position), dir) <= 0) {
+        for (const w of wavelengths) pushRay(i, add(el.position, offset), dir, w);
+        continue;
+      }
+      // 侧视光路中所有物点共用一个物平面，F 的横笔宽度只用于正视轮廓。
+      const origin = localToWorld(lens, { x: center.x, y: center.y + dirToLocal(lens, offset).y });
+      for (let j = 0; j < F_APERTURE_SAMPLES; j++) {
+        const height = ((j + 0.5) / F_APERTURE_SAMPLES - 0.5) * (lens.params.D ?? 6);
+        const target = localToWorld(lens, { x: 0, y: height });
+        const direction = normalize(sub(target, origin));
+        if (dot(direction, dir) <= 0) continue;
+        const index = i * F_APERTURE_SAMPLES + j;
+        for (const w of wavelengths) pushRay(index, origin, direction, w, i);
+      }
     }
     return rays;
   }
@@ -626,6 +646,10 @@ export const ELEMENT_DEFS: Record<Exclude<ElementKind, 'point-source' | 'fan-sou
   'prism': {
     label: '三棱镜', defaults: { A: 60, H: 6 },
     params: { A: { label: '顶角 A (°)', min: 20, max: 80, step: 1 }, H: { label: '高度 (cm)', min: 3, max: 12, step: 0.5 } },
+  },
+  'blocker': {
+    label: '遮光板', defaults: { L: 4 },
+    params: { L: { label: '长度 (cm)', min: 0.5, max: 20, step: 0.5 } },
   },
   'screen': {
     label: '光屏', defaults: { W: 10 },

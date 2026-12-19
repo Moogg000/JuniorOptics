@@ -3,6 +3,7 @@ import {
   OpticalElement, Hit, intersect, propagate, emitRays,
 } from './elements.js';
 import type { Ray, ScreenRayHit, Segment } from './ray.js';
+import { isLens } from './image.js';
 
 export interface TraceResult {
   segments: Segment[];
@@ -26,8 +27,9 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
   const screenHitsBySource = new Map<string, Map<string, ScreenRayHit[]>>();
 
   const queue: Ray[] = [];
+  const lens = obstacles.find((el) => isLens(el.kind));
   for (const s of sources) {
-    queue.push(...emitRays(s));
+    queue.push(...emitRays(s, s.rotation, lens));
   }
 
   for (let cursor = 0; cursor < queue.length; cursor++) {
@@ -35,14 +37,22 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
     if (ray.depth > MAX_DEPTH || segments.length > MAX_SEGMENTS) continue;
 
     let best: HitEntry | null = null;
+    let nearest = Infinity;
     for (const el of obstacles) {
       const h = intersect(el, ray);
-      if (h && (best === null || h.distance < best.hit.distance)) best = { hit: h, el };
+      if (!h) continue;
+      // 遮光板贴在透镜面上时，先吸收落在遮挡范围内的光线。
+      const distance = el.kind === 'blocker' ? h.distance - 1e-8 : h.distance;
+      if (distance < nearest) {
+        nearest = distance;
+        best = { hit: h, el };
+      }
     }
 
     if (!best) {
       segments.push({
         a: ray.origin,
+        fPoint: ray.fPoint,
         b: { x: ray.origin.x + ray.dir.x * FAR, y: ray.origin.y + ray.dir.y * FAR },
         wavelength: ray.wavelength,
         intensity: ray.intensity,
@@ -54,7 +64,7 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
     segments.push(...result.segments);
     if (result.screenHits && result.screenHits.length > 0) {
       const hits = result.screenHits.map((point) => ({
-        rayId: ray.rayId, lensId: ray.lensId, point, wavelength: ray.wavelength,
+        rayId: ray.rayId, sourceId: ray.sourceId, lensId: ray.lensId, fPoint: ray.fPoint, point, wavelength: ray.wavelength,
       }));
       const arr = screenHits.get(best.el.id) ?? [];
       arr.push(...hits);

@@ -606,7 +606,7 @@ test('分享链接中 f=2 cm 的孔径解析值与滑块边界一致', async ({ 
   await expect(aperture).toHaveValue('1');
 });
 
-test('f=2 cm 最小口径下 F 光屏任务可达且裁切状态有提示', async ({ page }) => {
+test('f=2 cm 最小口径下各物点仍可经透镜成像', async ({ page }) => {
   const elements = (height: number) => [
     { id: 'short-f', kind: 'f-source', pos: [-4, 0], rot: 0, params: { height, wavelength: 0 } },
     { id: 'short-lens', kind: 'convex-lens', pos: [0, 0], rot: 0, params: { f: 2, D: 1 } },
@@ -628,15 +628,74 @@ test('f=2 cm 最小口径下 F 光屏任务可达且裁切状态有提示', asyn
   await page.goto(`/#config=${sceneCode({
     version: 2, activePreset: 'lens', elements: elements(2),
   })}`);
-  await expect(page.locator('#task-card .task-done')).toHaveCount(0);
-  await expect(page.locator('#task-card')).toContainText('像面位置已对齐');
-  await expect(page.locator('#task-card')).toContainText('降低 F 光源高度');
-  await expect(page.locator('#screen-hits .screen-f-image')).toHaveCount(0);
+  await expect(page.locator('#task-card .task-done')).toHaveCount(1);
+  await expect(page.locator('#screen-hits .screen-f-image')).toBeVisible();
   await page.getByRole('tab', { name: '成像' }).click();
-  await expect(page.locator('#screen-view-svg .sv-f.sv-captured')).toHaveCount(0);
-  await expect(page.locator('#screen-view-svg .sv-f.sv-theoretical')).toHaveCount(1);
-  await expect(page.locator('#screen-view-info')).toContainText('透镜口径');
+  await expect(page.locator('#screen-view-svg .sv-f.sv-captured')).toHaveCount(1);
   await expect(page.locator('#screen-view-info')).not.toContainText('移动');
+});
+
+test('半遮挡实验支持预测、上下遮挡、全遮、撤销和链接恢复', async ({ page }) => {
+  await page.locator('[data-preset="half-lens"]').click();
+  const brightness = page.locator('.sv-light b');
+  const outline = page.locator('.screen-f-image');
+  await expect(brightness).toHaveText('100%');
+  const original = await outline.getAttribute('d');
+  await page.getByRole('button', { name: '只剩上半部' }).click();
+  await expect(page.locator('#task-card')).toContainText('像完整但变暗');
+  await expect(brightness).toHaveText('50%');
+  await expect(outline).toHaveAttribute('d', original!);
+  await expect(page.locator('.sv-contour')).toHaveCSS('opacity', '0.5');
+  await page.locator('[data-cover="lower"]').click();
+  await expect(page.locator('.element-blocker')).toHaveAttribute('transform', /340.00/);
+  await expect(brightness).toHaveText('50%');
+  await expect(outline).toHaveAttribute('d', original!);
+  await page.locator('[data-cover="full"]').click();
+  await expect(brightness).toHaveText('0%');
+  await expect(outline).toHaveCount(0);
+  await expect(page.locator('.screen-hit')).toHaveCount(0);
+  await page.locator('#undo').click();
+  await expect(brightness).toHaveText('50%');
+  await page.reload();
+  await expect(brightness).toHaveText('50%');
+  await page.locator('[data-cover="away"]').click();
+  await expect(brightness).toHaveText('100%');
+  const board = await page.locator('#elements .element-blocker').boundingBox();
+  const lens = await page.locator('#elements .element-convex-lens').boundingBox();
+  if (!board || !lens) throw new Error('缺少遮光板或透镜');
+  await page.mouse.move(board.x + board.width / 2, board.y + board.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(lens.x + lens.width / 2, lens.y, { steps: 6 });
+  await page.mouse.up();
+  await expect(brightness).toHaveText('50%');
+  await page.locator('[data-cover="away"]').click();
+  await page.locator('#elements .element-convex-lens').click();
+  await page.locator('[data-tab="params"]').click();
+  await page.locator('input[data-key="D"]').fill('2');
+  await page.locator('[data-tab="image"]').click();
+  await expect(brightness).toHaveText('50%');
+  await expect(outline).toHaveAttribute('d', original!);
+});
+
+test('离焦模糊随光屏偏移连续变化并受口径限制', async ({ page }) => {
+  const blurAt = async (x: number, D: number) => {
+    const elements = [
+      { kind: 'f-source', pos: [-16, 0], params: { height: 4 } },
+      { kind: 'convex-lens', pos: [0, 0], params: { f: 8, D } },
+      { kind: 'screen', pos: [x, 0], params: { W: 10 } },
+    ];
+    await page.goto(`/?x=${x}&D=${D}#config=${sceneCode({ version: 2, elements })}`);
+    await page.locator('[data-tab="image"]').click();
+    const filter = await page.locator('.sv-contour').evaluate((el) => getComputedStyle(el).filter);
+    return Number(filter.match(/[\d.]+/)?.[0]);
+  };
+  const far = await blurAt(12, 4);
+  const near = await blurAt(14, 4);
+  expect(far).toBeGreaterThan(near);
+  expect(near).toBeGreaterThan(0);
+  expect(await blurAt(16, 4)).toBe(0);
+  expect(await blurAt(20, 4)).toBeCloseTo(far);
+  expect(await blurAt(12, 2)).toBeLessThan(far);
 });
 
 test('实验记录要求实像与经过透镜的光线同时落在光屏上', async ({ page }) => {

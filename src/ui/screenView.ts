@@ -1,9 +1,8 @@
 /** F 像轮廓的屏幕正视预览；侧视光屏命中仍由追迹结果单独显示。 */
 import type { OpticalElement } from '../engine/elements.js';
 import { F_SOURCE_EDGES, dirToWorld, localToWorld, worldToLocal } from '../engine/elements.js';
-import { computeFImage, isLens, screenAlignedWithLens, SCREEN_TOLERANCE } from '../engine/image.js';
-import type { FImageResult } from '../engine/image.js';
-import type { TraceResult } from '../engine/trace.js';
+import { computeFImage, isLens, screenAlignedWithLens, SCREEN_TOLERANCE, F_FOCUS_SPREAD } from '../engine/image.js';
+import type { FImageResult, FScreenReading } from '../engine/image.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -20,23 +19,23 @@ const PADDING = 18;
 function focusHint(
   elements: OpticalElement[],
   lens: OpticalElement,
-  source: OpticalElement,
   image: FImageResult,
-  hits: TraceResult['screenHitsBySource'],
+  reading: FScreenReading | null,
 ): { blurred: boolean; text: string } {
-  const screens = elements.filter((el) => el.kind === 'screen');
-  if (!screens.length) return { blurred: false, text: '添加光屏来接收实像。' };
-  const screen = screens.find((el) =>
-    hits.get(el.id)?.get(source.id)?.some((hit) => hit.lensId === lens.id));
-  if (!screen) return { blurred: false, text: '请将光屏移到透镜的出射光路上。' };
+  if (!reading) return { blurred: false, text: '添加光屏来接收实像。' };
+  const { screen, brightness } = reading;
+  if (!brightness) {
+    return { blurred: false, text: elements.some((el) => el.kind === 'blocker')
+      ? '光屏未收到成像光线。试着移开遮光板。' : '请将光屏移到透镜的出射光路上。' };
+  }
   if (!screenAlignedWithLens(screen, lens)) {
     return { blurred: false, text: '请先将光屏转到与透镜平行。' };
   }
 
   // 沿光屏法线对焦，转换到工作台坐标后再指示方向。
   const center = worldToLocal(screen, localToWorld(lens, image.imageCenter));
-  if (Math.abs(center.x) <= SCREEN_TOLERANCE) {
-    return { blurred: false, text: '像面已对齐，请检查光屏覆盖范围和透镜口径。' };
+  if (Math.abs(center.x) <= SCREEN_TOLERANCE && (reading.spread <= F_FOCUS_SPREAD || Math.abs(center.x) < 1e-6)) {
+    return { blurred: false, text: '像面已对齐，请检查光屏覆盖范围和遮挡情况。' };
   }
   const move = dirToWorld(screen, { x: center.x, y: 0 });
   const horizontal = Math.abs(move.x) > 0.1 * Math.abs(center.x) ? (move.x > 0 ? '右' : '左') : '';
@@ -49,8 +48,7 @@ export function renderScreenView(
   infoEl: HTMLElement,
   toggleBtn: HTMLButtonElement,
   elements: OpticalElement[],
-  captured: boolean,
-  hits: TraceResult['screenHitsBySource'],
+  reading: FScreenReading | null,
 ): void {
   const data: FImageResult = computeFImage(elements);
   const lens = elements.find((el) => isLens(el.kind));
@@ -73,7 +71,8 @@ export function renderScreenView(
   }
 
   svg.style.display = '';
-  const hint = data.real && !captured ? focusHint(elements, lens, fSource, data, hits) : null;
+  const captured = !!reading?.outline;
+  const hint = data.real && !captured ? focusHint(elements, lens, data, reading) : null;
   const state = captured ? 'sv-captured' : hint?.blurred ? 'sv-blurred' : 'sv-theoretical';
 
   // 计算像点包围盒，缩放适配面板
@@ -113,14 +112,21 @@ export function renderScreenView(
   for (const [a, b] of F_SOURCE_EDGES) {
     d += `M ${px[a].x.toFixed(1)} ${px[a].y.toFixed(1)} L ${px[b].x.toFixed(1)} ${px[b].y.toFixed(1)} `;
   }
-  svg.appendChild(svgNode('path', {
+  const contour = svgNode('g', { class: 'sv-contour' });
+  if (reading) {
+    contour.style.opacity = String(reading.brightness);
+    const blur = Math.min(7, reading.spread * fit);
+    contour.style.filter = `blur(${blur.toFixed(3)}px)`;
+  }
+  svg.appendChild(contour);
+  contour.appendChild(svgNode('path', {
     d, fill: 'none',
     class: `sv-f ${state}`,
   }));
 
   // 像点标记
   for (const pt of px) {
-    svg.appendChild(svgNode('circle', {
+    contour.appendChild(svgNode('circle', {
       cx: pt.x.toFixed(1), cy: pt.y.toFixed(1), r: '2',
       class: `sv-dot ${state}`,
     }));
@@ -134,6 +140,7 @@ export function renderScreenView(
   infoEl.innerHTML =
     `<div class="sv-properties"><strong>${dirText}</strong><strong>${sizeText}</strong><strong>${data.real ? '实像' : '虚像'}</strong></div>` +
     `<span class="sv-mag">放大率 ${m.toFixed(2)}×</span>` +
+    (reading ? `<div class="sv-light"><span>相对亮度</span><meter min="0" max="1" value="${reading.brightness}" aria-label="相对亮度"></meter><b>${Math.round(reading.brightness * 100)}%</b></div>` : '') +
     (statusText ? `<strong class="sv-desc ${state}">${statusText}</strong>` : '') +
     (captured ? '' : `<span class="sv-note">${hint?.text ?? '虚像无法用光屏接收。'}</span>`);
 

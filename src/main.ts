@@ -54,6 +54,7 @@ const axisLine = must<SVGLineElement>('main-axis');
 const axisArrow = must<SVGPolygonElement>('axis-arrow');
 const axisLabel = must<SVGTextElement>('axis-label');
 const gridGroup = must<SVGGElement>('grid');
+const benchRulerGroup = must<SVGGElement>('bench-ruler');
 const zoomLabel = must<HTMLButtonElement>('zoom-reset');
 const zoomInBtn = must<HTMLButtonElement>('zoom-in');
 const zoomOutBtn = must<HTMLButtonElement>('zoom-out');
@@ -64,6 +65,8 @@ const principalGroup = svgEl('g', { id: 'principal-ray-layer' }) as SVGGElement;
 raysGroup.after(principalGroup);
 const recordsEl = must<HTMLDivElement>('records');
 const printReportEl = must<HTMLElement>('print-report-content');
+const benchModeBtn = must<HTMLButtonElement>('bench-mode');
+benchModeBtn.setAttribute('aria-pressed', 'false');
 const taskCardEl = must<HTMLElement>('task-card');
 const inspectorTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.inspector-tab'));
 const inspectorPanes = new Map(
@@ -85,6 +88,7 @@ let gridRaf = 0;
 const elements: OpticalElement[] = [];
 let records: ExperimentRecord[] = [];
 let activePreset = 'lens';
+let benchMode = false;
 type Snapshot = { scene: string; selectedId: string | null; preset: string };
 const historyStack = new HistoryStack<Snapshot>();
 let restoring = false;
@@ -152,6 +156,42 @@ function applyView(): void {
   axisLabel.setAttribute('y', '290');
   zoomLabel.textContent = `${Math.round(view.scale * 100)}%`;
   scheduleGrid(vb);
+  drawBenchRuler(vb);
+}
+
+function drawBenchRuler(vb = viewBox(view)): void {
+  clearGroup(benchRulerGroup);
+  if (!benchMode) return;
+  const first = Math.ceil((vb.x - BASE_W / 2) / SCALE);
+  const last = Math.floor((vb.x + vb.w - BASE_W / 2) / SCALE);
+  const railY = 326;
+  benchRulerGroup.appendChild(svgEl('line', {
+    x1: vb.x.toFixed(2), y1: String(railY), x2: (vb.x + vb.w).toFixed(2), y2: String(railY), class: 'bench-rail',
+  }));
+  for (let cm = first; cm <= last; cm++) {
+    const x = BASE_W / 2 + cm * SCALE;
+    const major = cm % 5 === 0;
+    benchRulerGroup.appendChild(svgEl('line', {
+      x1: x.toFixed(2), y1: String(railY), x2: x.toFixed(2), y2: String(railY + (major ? 10 : 6)),
+      class: major ? 'bench-tick major' : 'bench-tick',
+    }));
+    if (major) {
+      const label = text(x, railY + 24, `${cm}`, 'bench-label');
+      label.setAttribute('text-anchor', 'middle');
+      benchRulerGroup.appendChild(label);
+    }
+  }
+  benchRulerGroup.appendChild(text(vb.x + 8, railY + 24, 'cm', 'bench-unit'));
+}
+
+function setBenchMode(enabled: boolean): void {
+  benchMode = enabled;
+  document.body.classList.toggle('bench-mode', enabled);
+  benchModeBtn.setAttribute('aria-pressed', String(enabled));
+  benchModeBtn.title = enabled ? '退出光具座模式' : '切换光具座模式';
+  snapHintEl.textContent = enabled ? '光具座模式：元件沿主光轴放置' : '已退出光具座模式';
+  applyView();
+  window.setTimeout(() => { if (!placing) snapHintEl.textContent = ''; }, 1400);
 }
 
 /** 用 rAF 合并网格重绘，滚轮 / 捏合时保持流畅 */
@@ -621,6 +661,53 @@ function renderBlockerTask(lens: OpticalElement, board: OpticalElement, reading:
   });
 }
 
+const LENS_LAWS = [
+  { label: 'u > 2f', u: 24, result: '倒立、缩小的实像' },
+  { label: 'u = 2f', u: 16, result: '倒立、等大的实像' },
+  { label: 'f < u < 2f', u: 12, result: '倒立、放大的实像' },
+  { label: 'u = f', u: 8, result: '不成像，出射光平行' },
+  { label: 'u < f', u: 4, result: '正立、放大的虚像' },
+] as const;
+
+function currentLensLaw(lens: OpticalElement, source: OpticalElement): number {
+  const f = Math.abs(lens.params.f ?? 8);
+  const u = objectDistance(lens, source.position);
+  const distances = LENS_LAWS.map((law) => Math.abs(u - law.u * f / 8));
+  return distances.indexOf(Math.min(...distances));
+}
+
+function selectLensLaw(index: number): void {
+  const lens = elements.find((el) => isLens(el.kind));
+  const source = elements.find((el) => el.kind === 'f-source');
+  const screen = elements.find((el) => el.kind === 'screen');
+  if (!lens || !source || !screen) return;
+  const f = Math.abs(lens.params.f ?? 8);
+  const law = LENS_LAWS[index];
+  const u = law.u * f / 8;
+  source.position = constrainScenePosition(localToWorld(lens, { x: -u, y: 0 }));
+  const v = imageDistance(lens.params.f ?? 8, u);
+  const screenDistance = v !== null && v > 0 ? v : 2 * f;
+  screen.position = constrainScenePosition(localToWorld(lens, { x: screenDistance, y: 0 }));
+  updateNodeTransform(source);
+  updateNodeTransform(screen);
+  select(source.id);
+  updateShareUrl();
+  refreshOptics();
+}
+
+function renderLensLawsTask(lens: OpticalElement, source: OpticalElement): void {
+  const active = currentLensLaw(lens, source);
+  taskCardEl.innerHTML = `<strong>五种成像规律</strong><div>依次改变物距，观察右侧成像性质和光屏能否承接。</div>
+    <div class="law-actions">${LENS_LAWS.map((law, index) => `<button type="button" data-law="${index}" class="${index === active ? 'active' : ''}">${law.label}</button>`).join('')}</div>
+    <table class="law-table"><thead><tr><th>物距</th><th>成像结论</th></tr></thead><tbody>${LENS_LAWS.map((law, index) => `<tr class="${index === active ? 'active' : ''}"><td>${law.label}</td><td>${law.result}</td></tr>`).join('')}</tbody></table>`;
+  taskCardEl.querySelectorAll<HTMLButtonElement>('[data-law]').forEach((button) => {
+    button.addEventListener('click', () => {
+      saveHistory();
+      selectLensLaw(Number(button.dataset.law));
+    });
+  });
+}
+
 function renderTaskCard(reading: FScreenReading | null): void {
   const preset = PRESETS.find((p) => p.id === activePreset) ?? PRESETS[4];
   const lens = elements.find((e) => isLens(e.kind));
@@ -628,6 +715,11 @@ function renderTaskCard(reading: FScreenReading | null): void {
   const board = elements.find((e) => e.kind === 'blocker');
   if (preset.id === 'half-lens' && lens && board && src) {
     renderBlockerTask(lens, board, reading);
+    return;
+  }
+  const fSource = elements.find((e) => e.kind === 'f-source');
+  if (preset.id === 'lens-laws' && lens && fSource) {
+    renderLensLawsTask(lens, fSource);
     return;
   }
   const f = lens?.params.f ?? 0;
@@ -655,6 +747,54 @@ function renderRecords(): void {
   printButton.textContent = '打印报告';
   actions.append(addButton, exportButton, printButton);
   recordsEl.appendChild(actions);
+
+  if (records.length > 0) {
+    const realCount = records.filter((record) => /实像/.test(record.description)).length;
+    const virtualCount = records.filter((record) => /虚像/.test(record.description)).length;
+    const receivableCount = records.filter((record) => record.receivable).length;
+    const findings: string[] = [];
+    if (records.some((record) => /缩小/.test(record.description))) findings.push('出现了倒立缩小的实像');
+    if (records.some((record) => /等大/.test(record.description))) findings.push('出现了倒立等大的实像');
+    if (records.some((record) => /放大的实像/.test(record.description))) findings.push('出现了倒立放大的实像');
+    if (records.some((record) => /虚像/.test(record.description))) findings.push('物距小于焦距时出现正立放大的虚像');
+    if (records.some((record) => /平行光/.test(record.description))) findings.push('物距等于焦距时出射光趋于平行');
+    const summary = document.createElement('div');
+    summary.className = 'record-summary';
+    summary.textContent = `自动总结：共 ${records.length} 次观测，其中实像 ${realCount} 次、虚像 ${virtualCount} 次，可由光屏承接 ${receivableCount} 次。${findings.join('；') || '继续改变物距，可以比较五种成像规律。'}。`;
+    recordsEl.appendChild(summary);
+
+    const chartTitle = document.createElement('h3');
+    chartTitle.className = 'record-chart-title';
+    chartTitle.textContent = '实验数据图表 · 物距 u / 像距 v';
+    recordsEl.appendChild(chartTitle);
+    const chart = svgEl('svg', { class: 'record-chart', viewBox: '0 0 320 190', role: 'img', 'aria-label': '物距与像距实验数据图表' });
+    const left = 38, right = 308, top = 14, bottom = 158;
+    const finiteV = records.flatMap((record) => record.v === null ? [] : [Math.abs(record.v)]);
+    const maxValue = Math.max(8, ...records.map((record) => Math.abs(record.u)), ...finiteV);
+    const scale = Math.min(maxValue, 80);
+    const xOf = (u: number) => left + Math.max(0, Math.min(scale, u)) / scale * (right - left);
+    const yOf = (v: number) => bottom - (Math.max(-scale, Math.min(scale, v)) + scale) / (2 * scale) * (bottom - top);
+    chart.appendChild(svgEl('line', { x1: String(left), y1: String(yOf(0)), x2: String(right), y2: String(yOf(0)), class: 'chart-axis' }));
+    chart.appendChild(svgEl('line', { x1: String(left), y1: String(top), x2: String(left), y2: String(bottom), class: 'chart-axis' }));
+    chart.appendChild(svgEl('line', { x1: String(xOf(0)), y1: String(yOf(0)), x2: String(xOf(scale)), y2: String(yOf(scale)), class: 'chart-guide' }));
+    const xLabel = text(right - 14, yOf(0) - 6, 'u', 'chart-label');
+    const yLabel = text(left + 6, top + 10, 'v', 'chart-label');
+    chart.append(xLabel, yLabel);
+    records.forEach((record, index) => {
+      const x = xOf(record.u);
+      if (record.v === null) {
+        chart.appendChild(svgEl('path', { d: `M ${x - 5} ${top + 4} L ${x + 5} ${top + 4} L ${x} ${top - 5} Z`, class: 'chart-infinity' }));
+      } else {
+        chart.appendChild(svgEl('circle', { cx: x.toFixed(1), cy: yOf(record.v).toFixed(1), r: '4', class: record.receivable ? 'chart-point receivable' : 'chart-point' }));
+      }
+      const label = text(x + 5, record.v === null ? top + 14 : yOf(record.v) - 6, `${index + 1}`, 'chart-point-label');
+      chart.appendChild(label);
+    });
+    const scaleLabel = text(right - 2, bottom + 20, `0–${scale.toFixed(0)} cm`, 'chart-scale');
+    scaleLabel.setAttribute('text-anchor', 'end');
+    chart.appendChild(scaleLabel);
+    recordsEl.appendChild(chart);
+  }
 
   if (records.length === 0) {
     const empty = document.createElement('p');
@@ -872,7 +1012,7 @@ function addElement(kind: ElementKind, pos?: Vec2, rotDeg?: number, params?: Rec
   }
   const el: OpticalElement = {
     id: nextId(), kind,
-    position: constrainScenePosition(pos ?? { x: 0, y: 0 }),
+    position: constrainScenePosition(benchMode ? { x: pos?.x ?? 0, y: 0 } : (pos ?? { x: 0, y: 0 })),
     rotation: ((rotDeg ?? 0) * Math.PI) / 180,
     params: initialParams,
   };
@@ -927,7 +1067,8 @@ function setPlacing(kind: ElementKind | null): void {
 function drawGhost(cm: Vec2 | null): void {
   clearGroup(ghostGroup);
   if (!placing || !cm) return;
-  const { pos } = snapToAxis(constrainScenePosition(cm));
+  const { pos: snapped } = snapToAxis(constrainScenePosition(cm));
+  const pos = benchMode ? { x: snapped.x, y: 0 } : snapped;
   const ghost = createElementNode({
     id: 'ghost', kind: placing, position: pos, rotation: 0, params: defaultParams(placing),
   }, SCALE);
@@ -952,7 +1093,8 @@ svg.addEventListener('pointerdown', (e) => {
   if (placing) {
     e.stopPropagation();
     const cm = eventToCm(e);
-    const { pos, snapped } = snapToAxis(cm);
+    const { pos: snappedPos, snapped } = snapToAxis(cm);
+    const pos = benchMode ? { x: snappedPos.x, y: 0 } : snappedPos;
     if (!addElement(placing, pos, 0)) return;
     setPlacing(null);
     snapHintEl.textContent = snapped === 'axis' ? '已吸附到主光轴' : '';
@@ -1062,7 +1204,8 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
   const snapResult = e.shiftKey || guideSnap.lockHeight
     ? { pos: constrainScenePosition(guideSnap.pos), snapped: null }
     : snapToAxis(constrainScenePosition(guideSnap.pos));
-  const pos = constrainScenePosition(snapResult.pos);
+  let pos = constrainScenePosition(snapResult.pos);
+  if (benchMode && !e.shiftKey) pos = { x: pos.x, y: 0 };
   const { snapped } = snapResult;
   if (Math.abs(pos.x - el.position.x) > 1e-6 || Math.abs(pos.y - el.position.y) > 1e-6) markGestureChanged();
   el.position = pos;
@@ -1141,6 +1284,7 @@ must<HTMLButtonElement>('undo').addEventListener('click', undo);
 must<HTMLButtonElement>('redo').addEventListener('click', redo);
 must<HTMLButtonElement>('projection').addEventListener('click', () => document.body.classList.toggle('projection'));
 must<HTMLButtonElement>('contrast').addEventListener('click', () => document.body.classList.toggle('high-contrast'));
+benchModeBtn.addEventListener('click', () => setBenchMode(!benchMode));
 must<HTMLButtonElement>('mobile-panel-toggle').addEventListener('click', () => document.body.classList.toggle('panel-open'));
 must<HTMLButtonElement>('close-shortcuts').addEventListener('click', () => must<HTMLDialogElement>('shortcut-dialog').close());
 document.getElementById('copy-link')?.addEventListener('click', async () => {

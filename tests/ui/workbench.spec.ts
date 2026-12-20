@@ -68,6 +68,46 @@ test('工具库按钮支持键盘 Enter/Space 放置模式', async ({ page }) =>
   await expect(page.locator('#snap-hint')).toContainText('放置模式');
 });
 
+test('光具座模式显示刻度并让新增元件落在主光轴', async ({ page }) => {
+  const bench = page.locator('#bench-mode');
+  await expect(bench).toHaveAttribute('aria-pressed', 'false');
+  await bench.click();
+  await expect(bench).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#bench-ruler .bench-rail')).toHaveCount(1);
+  await page.locator('#tool-list .tool-group-toggle').last().click();
+  await page.locator('#tool-list button[data-tool="screen"]').click();
+  const bounds = await page.locator('#workbench').boundingBox();
+  expect(bounds).not.toBeNull();
+  if (!bounds) return;
+  await page.mouse.click(bounds.x + bounds.width * 0.7, bounds.y + bounds.height * 0.25);
+  await expect(page.locator('#elements .element-screen.selected')).toHaveAttribute('transform', /300\.00/);
+  await bench.click();
+  await expect(page.locator('#bench-ruler .bench-rail')).toHaveCount(0);
+});
+
+test('五种成像规律实验可以切换物距并显示教学结论', async ({ page }) => {
+  await page.getByRole('button', { name: '五种成像规律' }).click();
+  await expect(page.locator('#task-card [data-law]')).toHaveCount(5);
+  await page.locator('#task-card [data-law="0"]').click();
+  await expect(page.locator('#task-card .law-table tr.active')).toContainText('u > 2f');
+  await page.getByRole('tab', { name: '成像' }).click();
+  await expect(page.locator('.sv-properties strong')).toHaveText(['倒立', '缩小', '实像']);
+  await page.locator('#task-card [data-law="4"]').click();
+  await expect(page.locator('#task-card .law-table tr.active')).toContainText('u < f');
+  await expect(page.locator('.sv-properties strong')).toHaveText(['正立', '放大', '虚像']);
+});
+
+test('实验记录页生成 u-v 图表和自动总结', async ({ page }) => {
+  await page.getByRole('button', { name: '五种成像规律' }).click();
+  await page.locator('[data-tab="records"]').click();
+  await page.locator('#add-record').click();
+  await page.locator('#task-card [data-law="2"]').click();
+  await page.locator('#add-record').click();
+  await expect(page.locator('.record-summary')).toContainText('共 2 次观测');
+  await expect(page.locator('.record-chart')).toHaveAttribute('aria-label', '物距与像距实验数据图表');
+  await expect(page.locator('.record-chart .chart-point')).toHaveCount(2);
+});
+
 test('点光源只显示光源点，不绘制发光提示线', async ({ page }) => {
   await page.goto(`/#config=${sceneCode({
     version: 2,

@@ -343,6 +343,11 @@ test('F 成像面板根据实际像距提示移动方向并突出成像性质', 
   // 同一光屏在 2f 处，改变物距后应分别向右、向左对焦。
   await show(12, 16);
   await expect(properties).toHaveText(['倒立', '放大', '实像']);
+  await expect(info.locator('.sv-measures')).toContainText('焦距 f');
+  await expect(info.locator('.sv-measures')).toContainText('8.0 cm');
+  await expect(info.locator('.sv-measures')).toContainText('12.0 cm');
+  await expect(info.locator('.sv-measures')).toContainText('24.0 cm');
+  await expect(info.locator('.sv-spread')).toContainText('离焦 8.0 cm');
   await expect(info).toContainText('有模糊的实像');
   await expect(info).toContainText('向右移动');
   await expect(page.locator('.sv-f.sv-blurred')).toBeVisible();
@@ -352,6 +357,7 @@ test('F 成像面板根据实际像距提示移动方向并突出成像性质', 
   await expect(info).toContainText('向左移动');
   await show(24, 12);
   await expect(info).toContainText('屏上实像清晰');
+  await expect(info.locator('.sv-spread')).toHaveCount(0);
   await expect(info).not.toContainText('移动');
   await show(4, 16);
   await expect(properties).toHaveText(['正立', '放大', '虚像']);

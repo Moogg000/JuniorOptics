@@ -1,7 +1,7 @@
 /** F 像轮廓的屏幕正视预览；侧视光屏命中仍由追迹结果单独显示。 */
 import type { OpticalElement } from '../engine/elements.js';
 import { F_SOURCE_EDGES, dirToWorld, localToWorld, worldToLocal } from '../engine/elements.js';
-import { computeFImage, isLens, screenAlignedWithLens, SCREEN_TOLERANCE, F_FOCUS_SPREAD } from '../engine/image.js';
+import { computeFImage, imageDistance, isLens, objectDistance, screenAlignedWithLens, SCREEN_TOLERANCE, F_FOCUS_SPREAD } from '../engine/image.js';
 import type { FImageResult, FScreenReading } from '../engine/image.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -137,11 +137,27 @@ export function renderScreenView(
   const sizeText = m > 1.02 ? '放大' : m < 0.98 ? '缩小' : '等大';
   const dirText = data.inverted ? '倒立' : '正立';
   const statusText = captured ? '屏上实像清晰' : hint?.blurred ? '有模糊的实像' : '';
+  const f = Math.abs(lens.params.f ?? 10);
+  const u = objectDistance(lens, fSource.position);
+  const v = imageDistance(lens.params.f ?? 10, u);
+  const defocus = reading && data.real && v !== null
+    ? Math.abs(worldToLocal(lens, reading.screen.position).x - data.imageCenter.x)
+    : null;
+  const measurements = `<div class="sv-measures">
+      <span>焦距 f <b>${f.toFixed(1)} cm</b></span>
+      <span>物距 u <b>${u.toFixed(1)} cm</b></span>
+      <span>像距 v <b>${v === null ? '∞' : `${Math.abs(v).toFixed(1)} cm`}</b></span>
+    </div>`;
+  const blurReading = reading && !captured && reading.brightness > 0 && defocus !== null
+    ? `<span class="sv-spread">离焦 ${defocus.toFixed(1)} cm · 光斑 RMS ${reading.spread.toFixed(2)} cm</span>`
+    : '';
   infoEl.innerHTML =
     `<div class="sv-properties"><strong>${dirText}</strong><strong>${sizeText}</strong><strong>${data.real ? '实像' : '虚像'}</strong></div>` +
     `<span class="sv-mag">放大率 ${m.toFixed(2)}×</span>` +
+    measurements +
     (reading ? `<div class="sv-light"><span>相对亮度</span><meter min="0" max="1" value="${reading.brightness}" aria-label="相对亮度"></meter><b>${Math.round(reading.brightness * 100)}%</b></div>` : '') +
     (statusText ? `<strong class="sv-desc ${state}">${statusText}</strong>` : '') +
+    blurReading +
     (captured ? '' : `<span class="sv-note">${hint?.text ?? '虚像无法用光屏接收。'}</span>`);
 
   // 切换按钮

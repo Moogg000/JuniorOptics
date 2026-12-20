@@ -314,6 +314,9 @@ dialog { border:1px solid var(--line); border-radius:8px; color:var(--ink); } kb
 }
 .sv-properties strong + strong { border-left: 1px solid var(--line); }
 .sv-mag { font-variant-numeric: tabular-nums; color: #625b51; }
+.sv-measures { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; font-size: 11px; color: #625b51; }
+.sv-measures span { padding: 3px 1px; border: 1px solid var(--line); border-radius: 4px; background: #fffdf8; }
+.sv-measures b { display: block; color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 600; }
 .sv-light { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .sv-light meter { width: 0; flex: 1; height: 14px; }
 .sv-light meter::-webkit-meter-optimum-value { background: #168675; }
@@ -323,6 +326,7 @@ dialog { border:1px solid var(--line); border-radius:8px; color:var(--ink); } kb
 .blocker-actions button:hover { border-color: var(--accent-2); }
 .sv-desc { padding-top: 7px; border-top: 1px solid var(--line); font-size: 15px; color: #087064; }
 .sv-desc.sv-blurred { color: var(--accent); }
+.sv-spread { color: #625b51; font-size: 11px; font-variant-numeric: tabular-nums; }
 .sv-note { text-wrap: balance; }
 body.projection .sv-properties { font-size: 21px; }
 body.high-contrast #screen-view-info > * { color: var(--ink); }

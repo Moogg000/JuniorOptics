@@ -1034,6 +1034,26 @@ test('水缸与玻璃砖的正弦比、垂直入射和六组测量', async ({pag
   }
 });
 
+test('拖过水缸标注和工作台文字时不会产生浏览器选区', async ({ page }) => {
+  await page.getByRole('button', { name: '水的折射率' }).click();
+  const normal = page.locator('#workbench .lab-label.normal');
+  const refraction = page.locator('#workbench .lab-label.refraction');
+  await expect(normal).toHaveText('法线');
+  await expect(refraction).toHaveText('γ 32.1°');
+
+  const title = page.locator('#stage-title');
+  const coord = page.locator('#coord');
+  for (const [start, end] of [[normal, refraction], [title, title], [coord, coord]]) {
+    const from = (await start.boundingBox())!;
+    const to = (await end.boundingBox())!;
+    await page.mouse.move(from.x + 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width - 2, to.y + to.height / 2, { steps: 10 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => window.getSelection()?.isCollapsed)).toBe(true);
+  }
+});
+
 test('半圆玻璃砖临界角可重现并随折射率更新', async ({page}) => {
   await page.locator('[data-preset="tir"]').click();
   const calc = page.locator('#calc');

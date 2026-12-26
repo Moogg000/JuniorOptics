@@ -99,7 +99,12 @@ h3 { font-size: 13px; margin: 8px 0; }
 
 .hint { font-size: 12px; color: var(--muted); line-height: 1.5; }
 
-#stage { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+#stage {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  -webkit-user-select: none;
+  user-select: none;
+}
 .stage-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -289,12 +294,8 @@ dialog { border:1px solid var(--line); border-radius:8px; color:var(--ink); } kb
 .overlay .rotate-handle:active { cursor: grabbing; }
 .overlay .rotate-ring { fill: none; stroke: var(--accent); stroke-dasharray: 3 3; opacity: 0.5; }
 
-/* 画布文字不可选中 / 不可拖拽，避免拖动元件时误选刻度文字触发浏览器搜索 */
-#workbench text {
-  user-select: none;
-  -webkit-user-select: none;
-  pointer-events: none;
-}
+/* 画布标注不拦截下方元件或画布的指针操作。 */
+#workbench text { pointer-events: none; }
 #grid { pointer-events: none; }
 
 .axis-arrow { fill: var(--accent); }

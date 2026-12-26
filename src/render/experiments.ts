@@ -1,6 +1,7 @@
 import { type BoundaryReading, type OpticalElement, localToWorld, worldToLocal, isSpherical, elementLabel } from '../engine/elements.js';
 import { type Vec2, add, scale, sub, normalize, length, rotate, cross, dot } from '../engine/vector.js';
 import { computeFImage, focalLength } from '../engine/image.js';
+import type { FTransmission } from '../engine/trace.js';
 import type { Segment } from '../engine/ray.js';
 import { toPx, drawFImage } from './sceneRenderer.js';
 
@@ -58,7 +59,7 @@ export function drawBoundary(g: SVGElement, b: BoundaryReading, sample: OpticalE
   g.append(node('circle', 'lab-origin', { cx: p.x, cy: p.y, r: 4 }));
 }
 
-export function drawMirror(g: SVGGElement, mirror: OpticalElement, source: OpticalElement, segments: Segment[]): void {
+export function drawMirror(g: SVGGElement, mirror: OpticalElement, source: OpticalElement, segments: Segment[], transmission: FTransmission): void {
   if (!isSpherical(mirror.kind)) return;
   const result = computeFImage([source, mirror]);
   const f = focalLength(mirror);
@@ -75,7 +76,7 @@ export function drawMirror(g: SVGGElement, mirror: OpticalElement, source: Optic
     g.append(node('circle','lab-origin',{cx:p.x,cy:p.y,r:4}));
     label(g, at(-f*d - 0.55,-0.98), d === 1 ? 'F' : '2F', 'normal');
   }
-  const top = result.visible ? add(result.imageCenter,result.imagePoints[1]) : null;
+  const top = result.visible && !transmission.obstruction ? add(result.imageCenter,result.imagePoints[1]) : null;
   const seen = new Set<string>();
   for (const seg of segments) {
     if (!seg.guide) continue;
@@ -88,10 +89,10 @@ export function drawMirror(g: SVGGElement, mirror: OpticalElement, source: Optic
     if (length(delta) > 1.1) arrow(g, add(seg.a,scale(dir, Math.min(length(delta)*0.55, outbound ? 6.8 : 9))),dir,'mirror');
     if (outbound && top && !result.real) line(g, seg.a, at(top.x,top.y), 'virtual-line');
   }
-  if (!result.visible) return;
+  if (!result.visible || transmission.obstruction) return;
   const points = result.imagePoints.map((offset) => localToWorld(mirror, add(result.imageCenter,offset)));
   const contour = node('g', result.real ? 'mirror-image real' : 'mirror-image virtual', {}) as SVGGElement;
-  drawFImage(contour,points,1);
+  drawFImage(contour,points,transmission.brightness);
   g.append(contour);
   label(g, at(result.imageCenter.x, Math.min(-2.2, result.imageCenter.y - source.params.height * result.magnification / 2 - 1.4)),
     result.real ? '实像' : '虚像', 'refraction');

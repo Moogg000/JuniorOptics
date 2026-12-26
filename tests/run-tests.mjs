@@ -708,6 +708,29 @@ function experiment(id) {
   }));
 }
 
+{
+  const board = (x, y, L) => ({ id: 'opaque', kind: 'blocker', position: {x,y}, params: {L}, rotation: 0 });
+  for (const id of ['concave-mirror','convex-mirror']) {
+    const scene = experiment(id);
+    const measure = (...args) => traceScene([...scene, board(...args)]).transmission;
+    ok(measure(-6,0,10).obstruction === 'full', id + ' blocked without screen');
+    ok(measure(-6.1,2.7,4).obstruction === 'partial', id + ' missing tip prevents complete outline');
+    ok(measure(-6,10,4).brightness === 1, id + ' uncovered mirror');
+  }
+  const lens = experiment('half-lens').slice(0,2);
+  const measure = (...args) => traceScene([...lens, board(...args)]).transmission;
+  ok(measure(5,0,12).obstruction === 'full', 'after lens before image');
+  ok(measure(18,0,12).brightness === 1, 'beyond real image');
+  ok(measure(0,1,2).obstruction === null && close(measure(0,1,2).brightness, 0.5), 'half aperture without screen');
+  ok(engine.edgeSpeed(0,500) === -360 && engine.edgeSpeed(500,500) === 360 &&
+    engine.edgeSpeed(250,500) === 0 && engine.edgeSpeed(480,500) < 360, 'edge pan ramps up near either edge');
+  const view = {scale: 1, cx:400, cy:300};
+  const bounds = {x: 100, y: 200, w: 600, h: 200};
+  ok(engine.fitView(view, bounds, true) === view, 'preserve fitting view');
+  const fitted = engine.fitView(view, {x:-3600,y:-3700,w:8000,h:8000}, false);
+  ok(fitted.cx === 400 && fitted.cy === 300 && engine.viewBox(fitted).h > 8000, 'fit full scene range');
+}
+
 for (const [kind,u,v] of [['concave-mirror',18,9], ['concave-mirror',12,12], ['concave-mirror',9,18],
   ['concave-mirror',6,null], ['concave-mirror',3,-6], ['convex-mirror',18,-4.5], ['convex-mirror',6,-3]]) {
   const [source, mirror] = experiment(kind);

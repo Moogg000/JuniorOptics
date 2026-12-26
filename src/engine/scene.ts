@@ -16,7 +16,7 @@ interface RecordBase {
   id: string; description: string; observation: string;
 }
 export interface ImageRecord extends RecordBase {
-  kind?: 'image'; u: number; v: number | null; receivable: boolean;
+  kind?: 'image'; obstructed?: boolean; u: number; v: number | null; receivable: boolean;
 }
 export interface AngleRecord extends RecordBase {
   kind: 'angle'; incident: number; refracted: number | null; ratio: number | null;
@@ -239,6 +239,7 @@ export function sanitizeRecords(data: unknown): ExperimentRecord[] {
       u: clamp(rec.u, -RECORD_VALUE_LIMIT, RECORD_VALUE_LIMIT),
       // 物距受工作台范围约束，接近焦点时的有限像距可以任意大。
       v: rec.v,
+      ...(rec.obstructed === true ? { obstructed: true } : {}),
       description: cleanText(rec.description, MAX_DESCRIPTION_LENGTH),
       receivable: rec.receivable,
       observation: sanitizeObservation(rec.observation),

@@ -1,7 +1,7 @@
 /** 工作台视图：缩放 / 平移（纯函数，可独立测试） */
 export const BASE_W = 800;
 export const BASE_H = 600;
-export const MIN_SCALE = 0.35;
+export const MIN_SCALE = 0.05;
 export const MAX_SCALE = 4;
 
 export interface ViewState {
@@ -17,6 +17,28 @@ export interface ViewBox {
   y: number;
   w: number;
   h: number;
+}
+
+// 自动适配只在内容越界时调整，手动适配则居中并尽量放大。
+export function fitView(view: ViewState, bounds: ViewBox, automatic: boolean): ViewState {
+  const box = viewBox(view);
+  const mx = box.w * 0.025, my = box.h * 0.025;
+  if (automatic && bounds.x >= box.x + mx && bounds.y >= box.y + my &&
+      bounds.x + bounds.w <= box.x + box.w - mx && bounds.y + bounds.h <= box.y + box.h - my) return view;
+  const scale = clampScale(0.9 * Math.min(BASE_W / Math.max(1, bounds.w), BASE_H / Math.max(1, bounds.h)));
+  return {
+    scale: automatic ? Math.min(view.scale, scale) : scale,
+    cx: bounds.x + bounds.w / 2,
+    cy: bounds.y + bounds.h / 2,
+  };
+}
+
+/** 靠近边缘时逐渐加速，单位为屏幕像素/秒。 */
+export function edgeSpeed(offset: number, size: number): number {
+  const band = Math.min(48, size * 0.15);
+  if (band <= 0) return 0;
+  const depth = Math.max(0, Math.min(1, 1 - Math.min(offset, size - offset) / band));
+  return Math.sign(offset - size / 2) * 360 * depth ** 2;
 }
 
 export function clampScale(s: number): number {

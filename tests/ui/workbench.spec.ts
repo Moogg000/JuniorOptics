@@ -904,6 +904,86 @@ test('窄视口工作台和操作区无横向溢出', async ({ page }) => {
 });
 
 
+test('凹面镜没有光屏时仍检查遮挡，移开后恢复成像', async ({ page }) => {
+  const show = async (x: number, y: number, L: number) => {
+    await page.goto(`/#config=${sceneCode({ version: 2, activePreset: 'concave-mirror', elements: [
+      { kind: 'f-source', pos: [-10, 1.5], rot: 0, params: { height: 3, wavelength: 590 } },
+      { kind: 'concave-mirror', pos: [8, 0], rot: 0, params: { R: 12, D: 9 } },
+      { kind: 'blocker', pos: [x, y], rot: 0, params: { L } },
+    ] })}`);
+  };
+  await show(-6.1, 2.7, 4);
+  await expect(page.locator('#screen-view-info')).toContainText('无法形成完整');
+  await expect(page.locator('.mirror-image, .sv-f, .sv-properties')).toHaveCount(0);
+  await expect(page.locator('#task-card')).not.toContainText('实像');
+  await expect(page.locator('#calc')).toContainText('受阻');
+  await show(-6, 0, 10);
+  await expect(page.locator('#screen-view-info')).toContainText('完全遮挡');
+  await expect(page.locator('.sv-light b')).toHaveText('0%');
+  await expect(page.locator('.mirror-image, .sv-f, .sv-properties')).toHaveCount(0);
+  await page.getByRole('tab', {name:'记录'}).click();
+  await page.locator('#add-record').click();
+  await expect(page.locator('.record')).toContainText('无法成像');
+  await expect(page.locator('.chart-infinity')).toHaveCount(0);
+  await show(-6, 10, 4);
+  await expect(page.locator('.mirror-image.real')).toBeVisible();
+  await expect(page.locator('#screen-view-info')).toContainText('实像');
+});
+
+test('预设自动适配视野，手动适配包含远处的旋转元件', async ({ page }) => {
+  const zoom = page.locator('#zoom-reset');
+  const fits = () => page.locator('#workbench').evaluate((svg) => {
+    const rect = svg.getBoundingClientRect();
+    const items = [...svg.querySelectorAll('.element,.mirror-image,.lab-label,#images > *')];
+    return items.length > 0 && items.every(item => {
+      const b = item.getBoundingClientRect();
+      return b.left >= rect.left && b.right <= rect.right && b.top >= rect.top && b.bottom <= rect.bottom;
+    });
+  });
+  await page.locator('#zoom-out').click();
+  await page.locator('[data-preset="lens"]').click();
+  await expect(zoom).toHaveText('80%');
+  for (const id of ['lens', 'convex-mirror', 'water-index', 'tir-prism']) {
+    for (let i = 0; i < 7; i++) await page.locator('#zoom-in').click();
+    await page.locator(`[data-preset="${id}"]`).click();
+    await expect.poll(fits).toBe(true);
+  }
+  await page.goto(`/#config=${sceneCode({version: 2, elements: [-1,1].map(sign => ({
+    kind:'screen', pos:[180 * sign, 190 * sign], rot: Math.PI / 4, params: { W: 20 },
+  }))})}`);
+  await page.getByRole('button', {name: '一键缩放到合适'}).click();
+  await expect.poll(fits).toBe(true);
+  await zoom.click();
+  await expect(zoom).toHaveText('100%');
+  expect(await fits()).toBe(false);
+});
+
+test('拖动至右下角持续平移，松手停止且一次撤销整次拖动', async ({ page }) => {
+  await page.goto(`/#config=${sceneCode({version: 2, elements: [
+    {kind:'blocker', pos:[0,0], rot:0, params:{L:4}},
+  ]})}`);
+  const bench = page.locator('#workbench');
+  const board = page.locator('.element-blocker');
+  const rect = (await bench.boundingBox())!;
+  const original = await board.getAttribute('transform');
+  await board.hover();
+  await page.mouse.down();
+  await page.mouse.move(rect.x + rect.width - 6, rect.y + rect.height - 6);
+  const offset = () => bench.evaluate((el: SVGSVGElement) => [el.viewBox.baseVal.x, el.viewBox.baseVal.y]);
+  await expect.poll(async () => Math.min(...await offset())).toBeGreaterThan(30);
+  const first = await offset();
+  await expect.poll(async () => (await offset())[0]).toBeGreaterThan(first[0] + 20);
+  await page.mouse.up();
+  const stopped = await offset();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await offset()).toEqual(stopped);
+  const b = (await board.boundingBox())!;
+  expect(b.x + b.width).toBeLessThan(rect.x + rect.width);
+  expect(b.y + b.height).toBeLessThan(rect.y + rect.height);
+  await page.locator('#undo').click();
+  await expect(board).toHaveAttribute('transform', original!);
+});
+
 test('球面镜 F 像、焦点和虚线延长线同步', async ({page}) => {
   await page.locator('[data-preset="concave-mirror"]').click();
   const info = page.locator('#screen-view-info');

@@ -34,30 +34,31 @@ export function drawGrid(
 ): void {
   clearGroup(g);
   // 按 cm 对齐画线，覆盖任意缩放 / 平移后的视野
-  const cx0 = Math.ceil((x0 - CX) / SCALE);
+  const step = x1 - x0 > 5000 ? 10 : x1 - x0 > 2400 ? 5 : 1;
+  const cx0 = Math.ceil((x0 - CX) / SCALE / step) * step;
   const cx1 = Math.floor((x1 - CX) / SCALE);
-  for (let cm = cx0; cm <= cx1; cm++) {
+  for (let cm = cx0; cm <= cx1; cm += step) {
     // x=0 也作为普通网格绘制；不单独显示 y 轴，但不能留下空白列。
     const x = CX + cm * SCALE;
-    const major = cm % 5 === 0;
+    const major = cm % (5 * step) === 0;
     g.appendChild(node('line', {
       x1: String(x), y1: String(y0), x2: String(x), y2: String(y1),
       class: major ? 'grid major' : 'grid',
     }));
   }
-  const cy0 = Math.ceil((CY - y1) / SCALE);
+  const cy0 = Math.ceil((CY - y1) / SCALE / step) * step;
   const cy1 = Math.floor((CY - y0) / SCALE);
-  for (let cm = cy0; cm <= cy1; cm++) {
+  for (let cm = cy0; cm <= cy1; cm += step) {
     const y = CY - cm * SCALE;
-    const major = cm % 5 === 0;
+    const major = cm % (5 * step) === 0;
     g.appendChild(node('line', {
       x1: String(x0), y1: String(y), x2: String(x1), y2: String(y),
       class: major ? 'grid major' : 'grid',
     }));
   }
-  // 坐标刻度（每 5 cm）
-  for (let cm = cx0; cm <= cx1; cm++) {
-    if (cm === 0 || cm % 5 !== 0) continue;
+  // 主网格坐标刻度
+  for (let cm = cx0; cm <= cx1; cm += step) {
+    if (cm === 0 || cm % (5 * step) !== 0) continue;
     const x = CX + cm * SCALE;
     const t = node('text', { x: String(x + 2), y: String(CY + 12), class: 'axis-tick' }) as SVGTextElement;
     t.textContent = String(cm);

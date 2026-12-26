@@ -49,6 +49,8 @@ export function renderScreenView(
   toggleBtn: HTMLButtonElement,
   elements: OpticalElement[],
   reading: FScreenReading | null,
+  transmission: number,
+  warning: string,
 ): void {
   const data: FImageResult = computeFImage(elements);
   const lens = elements.find((el) => isImagingElement(el.kind));
@@ -56,6 +58,18 @@ export function renderScreenView(
 
   const mirror = lens && isSpherical(lens.kind);
   const toggleMirror = lens?.kind === 'convex-mirror' ? '切换为凹面镜' : '切换为凸面镜';
+  const convex = lens?.kind === 'convex-lens' || lens?.kind === 'plano-convex';
+  toggleBtn.disabled = !lens;
+  toggleBtn.textContent = mirror ? toggleMirror : !lens ? '切换凸/凹透镜' : convex ? '切换为凹透镜' : '切换为凸透镜';
+  const brightness = reading?.brightness ?? transmission;
+  const meter = reading || transmission < 1
+    ? `<div class="sv-light"><span>相对亮度</span><meter min="0" max="1" value="${brightness}" aria-label="相对亮度"></meter><b>${Math.round(brightness * 100)}%</b></div>` : '';
+  if (warning) {
+    svg.replaceChildren();
+    svg.style.display = 'none';
+    infoEl.innerHTML = `<strong>${warning}</strong>${meter}<span class="hint">移开遮光板或检查光屏位置，再观察光路。</span>`;
+    return;
+  }
   if (!data.visible || !lens || !fSource) {
     svg.style.display = 'none';
     const u = lens && fSource ? -worldToLocal(lens, fSource.position).x : null;
@@ -67,8 +81,6 @@ export function renderScreenView(
       : !fSource ? '<p class="hint">添加 F 光源后显示成像预览。</p>'
       : lens ? '<p class="hint">请将 F 光源放在元件的入射侧。</p>'
       : '<p class="hint">添加透镜或球面镜后显示成像预览。</p>';
-    toggleBtn.disabled = !lens;
-    toggleBtn.textContent = mirror ? toggleMirror : '切换凸/凹透镜';
     return;
   }
 
@@ -117,8 +129,8 @@ export function renderScreenView(
     d += `M ${px[a].x.toFixed(1)} ${px[a].y.toFixed(1)} L ${px[b].x.toFixed(1)} ${px[b].y.toFixed(1)} `;
   }
   const contour = svgNode('g', { class: 'sv-contour' });
+  contour.style.opacity = String(brightness);
   if (reading) {
-    contour.style.opacity = String(reading.brightness);
     const blur = Math.min(7, reading.spread * fit);
     contour.style.filter = `blur(${blur.toFixed(3)}px)`;
   }
@@ -159,14 +171,8 @@ export function renderScreenView(
     `<div class="sv-properties"><strong>${dirText}</strong><strong>${sizeText}</strong><strong>${data.real ? '实像' : '虚像'}</strong></div>` +
     `<span class="sv-mag">放大率 ${m.toFixed(2)}×</span>` +
     measurements +
-    (reading ? `<div class="sv-light"><span>相对亮度</span><meter min="0" max="1" value="${reading.brightness}" aria-label="相对亮度"></meter><b>${Math.round(reading.brightness * 100)}%</b></div>` : '') +
+    meter +
     (statusText ? `<strong class="sv-desc ${state}">${statusText}</strong>` : '') +
     blurReading +
     (captured ? '' : `<span class="sv-note">${hint?.text ?? '虚像无法用光屏接收。'}</span>`);
-
-  // 切换按钮
-  toggleBtn.disabled = false;
-  const lensKind = lens.kind;
-  const isConvex = lensKind === 'convex-lens' || lensKind === 'plano-convex';
-  toggleBtn.textContent = mirror ? toggleMirror : isConvex ? '切换为凹透镜' : '切换为凸透镜';
 }

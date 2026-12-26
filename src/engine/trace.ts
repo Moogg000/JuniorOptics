@@ -1,11 +1,17 @@
 /** 光路追迹主循环 */
 import {
-  OpticalElement, Hit, BoundaryReading, intersect, propagate, emitRays,
+  OpticalElement, Hit, BoundaryReading, intersect, propagate, emitRays, F_SOURCE_POINTS, F_APERTURE_SAMPLES, worldToLocal,
 } from './elements.js';
 import type { Ray, ScreenRayHit, Segment } from './ray.js';
-import { isImagingElement } from './image.js';
+import { computeFImage, isImagingElement } from './image.js';
+
+export interface FTransmission {
+  brightness: number;
+  obstruction: 'full' | 'partial' | null;
+}
 
 export interface TraceResult {
+  transmission: FTransmission;
   boundaries: Map<string, BoundaryReading>;
   segments: Segment[];
   /** 光屏 id → 命中点列表 */
@@ -30,6 +36,10 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
   const boundaries = new Map<string, BoundaryReading>();
   const queue: Ray[] = [];
   const lens = obstacles.find((el) => isImagingElement(el.kind));
+  const source = sources.find((s) => s.kind === 'f-source');
+  const image = computeFImage(elements);
+  const passed = F_SOURCE_POINTS.map(() => new Set<string>());
+  let intercepted = false;
   for (const s of sources) {
     queue.push(...emitRays(s, s.rotation, lens));
   }
@@ -48,6 +58,19 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
       if (distance < nearest) {
         nearest = distance;
         best = { hit: h, el };
+      }
+    }
+
+    // 用各物点的独立几何光线判定遮挡，不重复计算白光的波长副本。
+    if (source && lens && ray.sourceId === source.id && ray.fPoint !== undefined) {
+      if (!ray.lensId && (best?.el.kind === 'blocker' || best?.el.kind === 'screen')) {
+        intercepted = true;
+      } else if (ray.lensId === lens.id && ray.depth === 1) {
+        // 实像会聚之后的遮挡不影响已经形成的像。虚像在出射光的反向延长线上。
+        const stopped = best?.el.kind === 'blocker' && image.real &&
+          Math.abs(worldToLocal(lens, best.hit.point).x) <= Math.abs(image.imageCenter.x) + 1e-8;
+        if (stopped) intercepted = true;
+        else passed[ray.fPoint].add(ray.rayId);
       }
     }
 
@@ -88,5 +111,11 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
     queue.push(...result.rays);
   }
 
-  return { segments, boundaries, screenHits, screenHitsBySource };
+  const count = passed.reduce((sum, group) => sum + group.size, 0);
+  const transmission: FTransmission = {
+    brightness: intercepted ? count / (passed.length * F_APERTURE_SAMPLES) : 1,
+    obstruction: !intercepted ? null : count === 0 ? 'full'
+      : passed.some((group) => group.size < 2) ? 'partial' : null,
+  };
+  return { segments, boundaries, screenHits, screenHitsBySource, transmission };
 }

@@ -7,7 +7,7 @@ import {
 import type { Vec2 } from './engine/vector.js';
 import { add, normalize, scale, sub } from './engine/vector.js';
 import type { Segment } from './engine/ray.js';
-import { traceScene } from './engine/trace.js';
+import { traceScene, type FTransmission } from './engine/trace.js';
 import {
   computeImages, isLens, isImagingElement, focalLength, objectDistance, imageDistance, axialPoint, lensImageDescription,
   measureFScreen, screenCapturesImage,
@@ -16,13 +16,13 @@ import type { FScreenReading, ImageMarker } from './engine/image.js';
 import {
   encodeScene, decodeScenePayload, nextId, escapeCsvCell,
   MAX_OBSERVATION_LENGTH, MAX_SCENE_RECORDS, MAX_SCENE_ELEMENTS, sanitizeObservation,
-  constrainScenePosition,
+  constrainScenePosition, POSITION_LIMIT,
 } from './engine/scene.js';
 import type { ExperimentRecord } from './engine/scene.js';
 import { drawBoundary, drawMirror } from './render/experiments.js';
 import { PRESETS, aimAtInterface } from './engine/presets.js';
-import { viewBox, zoomAt, panView, BASE_W, BASE_H } from './engine/view.js';
-import type { ViewState, ViewBox } from './engine/view.js';
+import { viewBox, zoomAt, panView, fitView, edgeSpeed, BASE_W, BASE_H } from './engine/view.js';
+import type { ViewState } from './engine/view.js';
 import { createElementNode } from './render/elementViews.js';
 import {
   SCALE, toPx, drawGrid, drawSegments, drawImages, drawScreenHits, drawFImage, clearGroup,
@@ -153,15 +153,15 @@ function applyView(): void {
   axisLabel.setAttribute('x', (ax - 8).toFixed(2));
   axisLabel.setAttribute('y', '290');
   zoomLabel.textContent = `${Math.round(view.scale * 100)}%`;
-  scheduleGrid(vb);
+  scheduleGrid();
 }
 
 /** 用 rAF 合并网格重绘，滚轮 / 捏合时保持流畅 */
-function scheduleGrid(vb?: ViewBox): void {
+function scheduleGrid(): void {
   if (gridRaf) return;
   gridRaf = requestAnimationFrame(() => {
     gridRaf = 0;
-    const b = vb ?? viewBox(view);
+    const b = viewBox(view);
     drawGrid(gridGroup, b.x, b.y, b.x + b.w, b.y + b.h);
   });
 }
@@ -170,6 +170,37 @@ function scheduleGrid(vb?: ViewBox): void {
 function zoomBy(factor: number): void {
   const vb = viewBox(view);
   Object.assign(view, zoomAt(view, { x: vb.x + vb.w / 2, y: vb.y + vb.h / 2 }, factor));
+  applyView();
+}
+
+function resetView(): void {
+  Object.assign(view, { scale: 1, cx: BASE_W / 2, cy: BASE_H / 2 });
+  applyView();
+}
+
+function fitWorkbench(automatic = false): void {
+  if (!elements.length) return resetView();
+  // 使用 SVG 实际包围盒，包含旋转后的元件、像和实验标注，排除无限延伸的光线和主光轴。
+  const bounds = elementsGroup.getBBox();
+  let left = bounds.x, top = bounds.y, right = left + bounds.width, bottom = top + bounds.height;
+  const extras = svg.querySelectorAll<SVGGraphicsElement>(
+    '#images > *, #screen-hits .screen-f-image, .mirror-image, .lab-label, .focus-label, .rotate-ring, .grazing',
+  );
+  for (const item of extras) {
+    const b = item.getBBox();
+    // 物体接近焦点时，极远的理论像不能把工作台缩成一点。
+    if (b.x < bounds.x - BASE_W * 2 || b.x + b.width > bounds.x + bounds.width + BASE_W * 2 ||
+        b.y < bounds.y - BASE_H * 2 || b.y + b.height > bounds.y + bounds.height + BASE_H * 2) continue;
+    left = Math.min(left, b.x);
+    top = Math.min(top, b.y);
+    right = Math.max(right, b.x + b.width);
+    bottom = Math.max(bottom, b.y + b.height);
+  }
+  // 轴线右端的文字和箭头需要独立留白。
+  if (!svg.classList.contains('refraction-lab')) right += 46;
+  const fitted = fitView(view, { x: left, y: top, w: right - left, h: bottom - top }, automatic);
+  if (fitted === view) return;
+  Object.assign(view, fitted);
   applyView();
 }
 
@@ -301,7 +332,7 @@ function drawDistLine(a: Vec2, b: Vec2, label: string, cls: string): void {
   overlayGroup.appendChild(text((pa.x + pb.x) / 2, (pa.y + pb.y) / 2 - 4, label, `dist-label ${cls}`));
 }
 
-function drawOverlay(images: ImageMarker[], segments: Segment[]): void {
+function drawOverlay(images: ImageMarker[], segments: Segment[], blockedId?: string): void {
   clearGroup(overlayGroup);
   if (elements.length === 0) {
     overlayGroup.appendChild(text(400, 300, '点击左侧工具库添加元件', 'empty-hint'));
@@ -375,7 +406,7 @@ function drawOverlay(images: ImageMarker[], segments: Segment[]): void {
       if (u > 1e-6) {
         const v = imageDistance(f, u);
         drawDistLine(src.position, sel.position, `u=${u.toFixed(1)}`, 'u');
-        if (v !== null && Number.isFinite(v)) {
+        if (sel.id !== blockedId && v !== null && Number.isFinite(v)) {
           drawDistLine(sel.position, axialPoint(sel, side*v), `v=${v.toFixed(1)}`, 'v');
         }
       }
@@ -395,6 +426,7 @@ function drawOverlay(images: ImageMarker[], segments: Segment[]): void {
 
 /* ---------- 渲染 ---------- */
 let opticsRaf = 0;
+let fitAfterRender = false;
 
 /** 参数变化时用 rAF 合并重算，拖拽 / 滑块下保持流畅 */
 function refreshOptics(): void {
@@ -402,6 +434,10 @@ function refreshOptics(): void {
   opticsRaf = requestAnimationFrame(() => {
     opticsRaf = 0;
     renderOptics();
+    if (fitAfterRender) {
+      fitAfterRender = false;
+      fitWorkbench(true);
+    }
   });
 }
 
@@ -412,6 +448,12 @@ function currentSample(): OpticalElement | undefined {
   if (selected && isSample(selected.kind)) return selected;
   if (activePreset === 'tir-prism') return elements.find((el) => el.kind === 'prism');
   return elements.find((el) => isSample(el.kind));
+}
+
+function obstructionMessage(transmission: FTransmission): string {
+  if (transmission.obstruction === 'full') return '成像光线被完全遮挡，无法成像。';
+  if (transmission.obstruction === 'partial') return '部分物点的光线受阻，无法形成完整的 F 像。';
+  return '';
 }
 
 function renderOptics(): void {
@@ -434,24 +476,28 @@ function renderOptics(): void {
   title.hidden = !!guided;
   must<HTMLSpanElement>('principal-label').textContent = mirror ? ' 显示全部采样光线' : ' 显示凸透镜三条主光线';
   drawSegments(raysGroup, mirror && !checkbox.checked ? result.segments.filter((seg) => seg.guide !== false) : result.segments);
-  const images = computeImages(elements);
+  const { transmission } = result;
+  const warning = obstructionMessage(transmission);
+  const blockedId = warning ? firstLens?.id : undefined;
+  const images = computeImages(elements).filter((image) => image.elementId !== blockedId);
   const reading = measureFScreen(elements, result.screenHitsBySource);
-  const blocked = reading?.brightness === 0 && elements.some((el) => el.kind === 'blocker');
-  drawImages(imagesGroup, blocked || mirror
+  drawImages(imagesGroup, mirror
     ? images.filter((image) => image.elementId !== firstLens?.id) : images);
   drawScreenHits(screenGroup, result.screenHits, elements);
   drawPrincipalRays();
-  if (reading?.outline) drawFImage(screenGroup, reading.outline, reading.brightness);
+  if (!warning && reading?.outline) drawFImage(screenGroup, reading.outline, reading.brightness);
   const sel = findEl(selectedId);
   const target = guided && (!sel || sel.kind === 'point-source') ? sample :
     mirror && (!sel || sel.kind === 'f-source') ? mirror : sel;
-  renderCalc(calcEl, target ?? null, elements, images, result.screenHits, target && boundaries.get(target.id));
-  drawOverlay(images, result.segments);
+  if (warning && target?.id === blockedId) {
+    calcEl.textContent = warning;
+  } else renderCalc(calcEl, target ?? null, elements, images, result.screenHits, target && boundaries.get(target.id));
+  drawOverlay(images, result.segments, blockedId);
   if (guided && boundary) drawBoundary(overlayGroup, boundary, sample);
-  if (mirror && source && !blocked) drawMirror(overlayGroup, mirror, source, result.segments);
-  renderScreenView(screenViewSvg, screenViewInfo, toggleLensBtn, elements, reading);
+  if (mirror && source) drawMirror(overlayGroup, mirror, source, result.segments, transmission);
+  renderScreenView(screenViewSvg, screenViewInfo, toggleLensBtn, elements, reading, transmission.brightness, warning);
   updateShareUrl();
-  renderTaskCard(reading);
+  renderTaskCard(reading, warning);
   renderRecords();
 }
 
@@ -640,11 +686,11 @@ function positionBlocker(board: OpticalElement, lens: OpticalElement, side: stri
   updateShareUrl();
 }
 
-function renderBlockerTask(lens: OpticalElement, board: OpticalElement, reading: FScreenReading | null): void {
+function renderBlockerTask(lens: OpticalElement, board: OpticalElement, reading: FScreenReading | null, warning: string): void {
   const choices = ['只剩上半部', '只剩下半部', '完整但变暗', '完全消失'];
   const ask = reading?.outline && reading.brightness === 1;
   const half = reading?.outline && reading.pointCounts.every((n) => n === F_APERTURE_SAMPLES / 2);
-  const result = half ? '每个物点仍有一半光线通过透镜，像完整但变暗。' : '拖动遮光板，比较像的完整性和亮度。';
+  const result = warning || (half ? '每个物点仍有一半光线通过透镜，像完整但变暗。' : '拖动遮光板，比较像的完整性和亮度。');
   taskCardEl.innerHTML = `<strong>半遮挡实验</strong>` +
     (ask ? `<div>遮住透镜上半片，像会怎样？选择预测后观察。</div>
       <div class="blocker-actions">${choices.map((choice, i) => `<button data-predict="${i}">${choice}</button>`).join('')}</div>`
@@ -691,14 +737,15 @@ function selectLensLaw(index: number): void {
   screen.position = constrainScenePosition(localToWorld(lens, { x: screenDistance, y: 0 }));
   updateNodeTransform(source);
   updateNodeTransform(screen);
+  fitAfterRender = true;
   select(source.id);
   updateShareUrl();
   refreshOptics();
 }
 
-function renderLensLawsTask(lens: OpticalElement, source: OpticalElement): void {
+function renderLensLawsTask(lens: OpticalElement, source: OpticalElement, warning: string): void {
   const active = currentLensLaw(lens, source);
-  taskCardEl.innerHTML = `<strong>五种成像规律</strong><div>依次改变物距，观察右侧成像性质和光屏能否承接。</div>
+  taskCardEl.innerHTML = `<strong>五种成像规律</strong><div>${warning || '依次改变物距，观察右侧成像性质和光屏能否承接。'}</div>
     <div class="law-actions">${LENS_LAWS.map((law, index) => `<button type="button" data-law="${index}" class="${index === active ? 'active' : ''}">${law.label}</button>`).join('')}</div>
     <table class="law-table"><thead><tr><th>物距</th><th>成像结论</th></tr></thead><tbody>${LENS_LAWS.map((law, index) => `<tr class="${index === active ? 'active' : ''}"><td>${law.label}</td><td>${law.result}</td></tr>`).join('')}</tbody></table>`;
   taskCardEl.querySelectorAll<HTMLButtonElement>('[data-law]').forEach((button) => {
@@ -743,14 +790,14 @@ function renderAngleTask(sample: OpticalElement, source: OpticalElement): void {
   actions.innerHTML = options.map((deg,i) =>
     `<button type="button" class="${b && Math.abs(angle - deg) < 1e-6 ? 'active' : ''}">${tir && i === 1 ? '临界角' : deg + '°'}</button>`).join('');
   actions.querySelectorAll('button').forEach((btn, i) => {
-    btn.onclick = () => { saveHistory(); setAngle(options[i]); };
+    btn.onclick = () => { saveHistory(); fitAfterRender = true; setAngle(options[i]); };
   });
   const button = taskCardEl.querySelector<HTMLButtonElement>('.sample-record')!;
   button.disabled = !b || records.length >= MAX_SCENE_RECORDS;
   button.textContent = `记录本次测量 · 已记 ${records.length} 组`;
 }
 
-function renderMirrorTask(mirror: OpticalElement, src: OpticalElement): void {
+function renderMirrorTask(mirror: OpticalElement, src: OpticalElement, warning: string): void {
   const f = focalLength(mirror);
   const u = objectDistance(mirror, src.position);
   const options = f > 0 ? LENS_LAWS.map((law) => ({ label: law.label, distance: law.u*f/8 }))
@@ -758,7 +805,7 @@ function renderMirrorTask(mirror: OpticalElement, src: OpticalElement): void {
   taskCardEl.innerHTML = `<strong>${elementLabel(mirror.kind)} · F 光源</strong>
     <div class="law-actions mirror-actions">${options.map(({label,distance}) =>
       `<button type="button" class="${Math.abs(distance-u)<1e-6 ? 'active' : ''}">${label}</button>`).join('')}</div>
-    <div>${u <= 1e-6 ? '将物体移至镜前。' : lensImageDescription(f,u)}</div>
+    <div>${warning || (u <= 1e-6 ? '将物体移至镜前。' : lensImageDescription(f,u))}</div>
     <div class="hint">沿主光轴拖动 F 光源。实线表示光路，虚线表示反向延长线或虚像。作图采用近轴近似。</div>`;
   taskCardEl.querySelectorAll('button').forEach((btn,i) => {
     btn.onclick = () => {
@@ -766,12 +813,13 @@ function renderMirrorTask(mirror: OpticalElement, src: OpticalElement): void {
       src.position = constrainScenePosition(localToWorld(mirror, { x: -options[i].distance, y: src.params.height / 2 }));
       src.rotation = mirror.rotation;
       updateNodeTransform(src);
+      fitAfterRender = true;
       select(mirror.id);
     };
   });
 }
 
-function renderTaskCard(reading: FScreenReading | null): void {
+function renderTaskCard(reading: FScreenReading | null, warning: string): void {
   const preset = PRESETS.find((p) => p.id === activePreset) ?? PRESETS.find((p) => p.id === 'free')!;
   const sample = currentSample();
   const beam = elements.find((el) => el.kind === 'point-source');
@@ -779,22 +827,22 @@ function renderTaskCard(reading: FScreenReading | null): void {
   const src = elements.find((e) => e.kind === 'f-source');
   if (sample && isSample(sample.kind) && beam && !optic) return renderAngleTask(sample, beam);
   delete taskCardEl.dataset.setup;
-  if (optic && isSpherical(optic.kind) && src) return renderMirrorTask(optic, src);
+  if (optic && isSpherical(optic.kind) && src) return renderMirrorTask(optic, src, warning);
   const lens = elements.find((e) => isLens(e.kind));
   const board = elements.find((e) => e.kind === 'blocker');
   if (preset.id === 'half-lens' && lens && board && src) {
-    renderBlockerTask(lens, board, reading);
+    renderBlockerTask(lens, board, reading, warning);
     return;
   }
   if (preset.id === 'lens-laws' && lens && src) {
-    renderLensLawsTask(lens, src);
+    renderLensLawsTask(lens, src, warning);
     return;
   }
   const f = lens?.params.f ?? 0;
   const atTwoF = !!lens && !!src && f > 0 &&
     Math.abs(objectDistance(lens, src.position) - 2 * f) < 0.6;
-  const done = preset.id === 'lens' && atTwoF && reading?.outline;
-  taskCardEl.innerHTML = `<strong>${preset.title}</strong><div>${preset.goal}</div><div class="hint">提示：${preset.hint}</div>${done ? '<div class="task-done">✓ 已完成：u = v = 2f，得到倒立等大的清晰实像。</div><button id="task-restart">重新开始</button>' : ''}`;
+  const done = !warning && preset.id === 'lens' && atTwoF && reading?.outline;
+  taskCardEl.innerHTML = `<strong>${preset.title}</strong><div>${warning || preset.goal}</div><div class="hint">提示：${preset.hint}</div>${done ? '<div class="task-done">✓ 已完成：u = v = 2f，得到倒立等大的清晰实像。</div><button id="task-restart">重新开始</button>' : ''}`;
   taskCardEl.querySelector('#task-restart')?.addEventListener('click', () => loadPreset(preset.id));
 }
 function renderRecords(): void {
@@ -865,6 +913,7 @@ function renderRecords(): void {
     const yLabel = text(left + 6, top + 10, 'v', 'chart-label');
     chart.append(xLabel, yLabel);
     imageRecords.forEach((record, index) => {
+      if (record.obstructed) return;
       const x = xOf(record.u);
       if (record.v === null) {
         chart.appendChild(svgEl('path', { d: `M ${x - 5} ${top + 4} L ${x + 5} ${top + 4} L ${x} ${top - 5} Z`, class: 'chart-infinity' }));
@@ -945,7 +994,7 @@ function renderRecords(): void {
       const item = document.createElement('li');
       item.textContent = record.kind === 'angle'
         ? `${record.description} · ${angleSummary(record)} · 正弦比 ${record.ratio?.toFixed(3) ?? '—'} ${record.observation}`
-        : `物距 u=${record.u.toFixed(1)} cm；像距 v=${record.v === null ? '无穷远' : record.v.toFixed(1) + ' cm'}；性质：${record.description}；承接：${record.receivable ? '可承接' : '不可承接'}；观察：${record.observation || '无补充'}`;
+        : `物距 u=${record.u.toFixed(1)} cm；像距 v=${record.obstructed ? '—' : record.v === null ? '无穷远' : record.v.toFixed(1) + ' cm'}；性质：${record.description}；承接：${record.receivable ? '可承接' : '不可承接'}；观察：${record.observation || '无补充'}`;
       list.appendChild(item);
     }
     printReportEl.appendChild(list);
@@ -984,13 +1033,15 @@ function addRecord(): void {
   const u = objectDistance(lens, src.position);
   const v = imageDistance(focalLength(lens), u);
   const trace = traceScene(elements);
-  const receivable = screenCapturesImage(elements, lens, src, trace.screenHitsBySource);
+  const warning = src.kind === 'f-source' ? obstructionMessage(trace.transmission) : '';
+  const receivable = !warning && screenCapturesImage(elements, lens, src, trace.screenHitsBySource);
   records.push({
     id: nextRecordId(),
     u,
-    v,
-    description: isSpherical(lens.kind) && u <= 1e-6 ? '物体未放在镜前'
-      : (isSpherical(lens.kind) ? elementLabel(lens.kind) + ' · ' : '') + lensImageDescription(focalLength(lens), u),
+    v: warning ? null : v,
+    ...(warning ? { obstructed: true } : {}),
+    description: warning || (isSpherical(lens.kind) && u <= 1e-6 ? '物体未放在镜前'
+      : (isSpherical(lens.kind) ? elementLabel(lens.kind) + ' · ' : '') + lensImageDescription(focalLength(lens), u)),
     receivable,
     observation: '',
   });
@@ -1034,6 +1085,7 @@ function loadPreset(id: string): void {
   }
   const experiment = elements.find((el) => isSpherical(el.kind) ||
     (el.kind === 'prism' && id === 'tir-prism') || (isSample(el.kind) && id !== 'glass'));
+  fitAfterRender = true;
   select(experiment?.id ?? null);
   syncAll();
   updateShareUrl();
@@ -1197,6 +1249,8 @@ svg.addEventListener('pointerdown', (e) => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   // 双指捏合缩放：取消单指拖拽 / 旋转
   if (pointers.size === 2) {
+    stopEdgePan();
+    finishGesture();
     draggingId = null;
     rotatingId = null;
     panning = false;
@@ -1256,12 +1310,15 @@ overlayGroup.addEventListener('pointerdown', (e) => {
 
 /* ---------- 拖拽 + 吸附 ---------- */
 elementsGroup.addEventListener('pointerdown', (e) => {
-  if (placing || spaceDown || e.button === 1) return;
+  if (placing || spaceDown || e.button !== 0 || pointers.size) return;
   const target = (e.target as Element).closest('.element') as SVGGElement | null;
   const id = target?.getAttribute('data-id');
   const el = findEl(id);
   if (!el) { select(null); return; }
   beginGesture();
+  const box = svg.viewBox.baseVal;
+  view.cx = box.x + box.width / 2;
+  view.cy = box.y + box.height / 2;
   draggingId = el.id;
   const cm = eventToCm(e);
   dragOffset.x = el.position.x - cm.x;
@@ -1275,10 +1332,10 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
   coordEl.textContent = `坐标：(${cm.x.toFixed(1)}, ${cm.y.toFixed(1)}) cm`;
   if (placing) { drawGhost(cm); return; }
   if (panning && panLast) {
-    const rect = svg.getBoundingClientRect();
-    const vb = viewBox(view);
-    const dx = (e.clientX - panLast.x) * (vb.w / rect.width);
-    const dy = (e.clientY - panLast.y) * (vb.h / rect.height);
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return;
+    const dx = (e.clientX - panLast.x) / ctm.a;
+    const dy = (e.clientY - panLast.y) / ctm.d;
     panLast = { x: e.clientX, y: e.clientY };
     Object.assign(view, panView(view, dx, dy));
     applyView();
@@ -1310,13 +1367,18 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
   if (!draggingId) return;
   const el = findEl(draggingId);
   if (!el) return;
+  moveDraggedElement(el, cm, e.shiftKey);
+  updateEdgePan(e);
+});
+
+function moveDraggedElement(el: OpticalElement, cm: Vec2, shiftKey: boolean): void {
   const raw = { x: cm.x + dragOffset.x, y: cm.y + dragOffset.y };
   let guideSnap: ReturnType<typeof snapToOpticalGuide> = { pos: raw, hint: null };
-  if (!e.shiftKey) {
+  if (!shiftKey) {
     const fSnap = snapFImageDistance(el, raw);
     guideSnap = fSnap.hint ? fSnap : snapToOpticalGuide(el, fSnap.pos);
   }
-  const snapResult = e.shiftKey || guideSnap.lockHeight
+  const snapResult = shiftKey || guideSnap.lockHeight
     ? { pos: constrainScenePosition(guideSnap.pos), snapped: null }
     : snapToAxis(constrainScenePosition(guideSnap.pos));
   const pos = constrainScenePosition(snapResult.pos);
@@ -1327,9 +1389,73 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
   axisLine.classList.toggle('active', snapped !== null);
   snapHintEl.textContent = guideSnap.hint ?? (snapped === 'axis' ? '已吸附到主光轴' : '');
   refreshOptics();
-});
+}
+
+let edgeFrame = 0;
+let edgeTime = 0;
+let edgePointer: PointerEvent | null = null;
+
+function stopEdgePan(): void {
+  cancelAnimationFrame(edgeFrame);
+  edgeFrame = 0;
+  edgePointer = null;
+}
+
+function updateEdgePan(e: PointerEvent): void {
+  edgePointer = e;
+  if (!edgeFrame) {
+    edgeTime = performance.now();
+    edgeFrame = requestAnimationFrame(panAtEdge);
+  }
+}
+
+function panAtEdge(now: number): void {
+  edgeFrame = 0;
+  const e = edgePointer;
+  const el = findEl(draggingId);
+  if (!e || !el || pointers.size !== 1 || panning || rotatingId) return;
+  const rect = svg.getBoundingClientRect();
+  const ctm = svg.getScreenCTM();
+  if (!ctm) return;
+  const dt = Math.min(50, Math.max(0, now - edgeTime)) / 1000;
+  edgeTime = now;
+  const vx = edgeSpeed(e.clientX - rect.left, rect.width);
+  const vy = edgeSpeed(e.clientY - rect.top, rect.height);
+  // 触及场景边界后只停止对应方向，仍可沿边界拖动。
+  const speedX = Math.sign(vx) * el.position.x >= POSITION_LIMIT ? 0 : vx;
+  const speedY = -Math.sign(vy) * el.position.y >= POSITION_LIMIT ? 0 : vy;
+  if (!speedX && !speedY) return;
+  const dx = speedX * dt / ctm.a;
+  const dy = speedY * dt / ctm.d;
+  Object.assign(view, panView(view, -dx, -dy));
+  applyView();
+  const cm = eventToCm(e);
+  coordEl.textContent = `坐标：(${cm.x.toFixed(1)}, ${cm.y.toFixed(1)}) cm`;
+  moveDraggedElement(el, cm, e.shiftKey);
+  edgeFrame = requestAnimationFrame(panAtEdge);
+}
+
+// 松手后将跨出画布的元件移回可见范围，不改变其世界坐标。
+function revealDraggedElement(): void {
+  const node = draggingId && nodes.get(draggingId);
+  const ctm = svg.getScreenCTM();
+  if (!node || !ctm || !gestureChanged) return;
+  const box = node.getBoundingClientRect();
+  const rect = svg.getBoundingClientRect();
+  const correction = (start: number, end: number, low: number, high: number) =>
+    end - start > high - low - 16 ? (start + end - low - high) / 2
+      : Math.min(0, start - low - 8) + Math.max(0, end - high + 8);
+  const dx = correction(box.left, box.right, rect.left, rect.right);
+  const dy = correction(box.top, box.bottom, rect.top, rect.bottom);
+  if (dx || dy) {
+    Object.assign(view, panView(view, -dx / ctm.a, -dy / ctm.d));
+    applyView();
+  }
+}
 
 function endPointer(e: PointerEvent): void {
+  stopEdgePan();
+  if (e.type === 'pointerup') revealDraggedElement();
   pointers.delete(e.pointerId);
   if (pointers.size < 2) pinchDist = 0;
   if (pointers.size === 0) {
@@ -1345,6 +1471,14 @@ function endPointer(e: PointerEvent): void {
 }
 window.addEventListener('pointerup', endPointer);
 window.addEventListener('pointercancel', endPointer);
+window.addEventListener('blur', () => {
+  stopEdgePan();
+  pointers.clear();
+  draggingId = rotatingId = null;
+  spaceDown = panning = false;
+  svg.classList.remove('space', 'panning');
+  finishGesture();
+});
 
 window.addEventListener('keydown', (e) => {
   const target = e.target;
@@ -1388,10 +1522,8 @@ inspectorTabs.forEach((tab) => tab.addEventListener('click', () => selectInspect
 drawGrid(gridGroup);
 zoomInBtn.addEventListener('click', () => zoomBy(1.25));
 zoomOutBtn.addEventListener('click', () => zoomBy(0.8));
-zoomLabel.addEventListener('click', () => {
-  Object.assign(view, { scale: 1, cx: BASE_W / 2, cy: BASE_H / 2 });
-  applyView();
-});
+zoomLabel.addEventListener('click', resetView);
+must<HTMLButtonElement>('zoom-fit').addEventListener('click', () => fitWorkbench());
 toggleLensBtn.addEventListener('click', toggleLensType);
 document.getElementById('principal-rays')?.addEventListener('change', refreshOptics);
 must<HTMLButtonElement>('undo').addEventListener('click', undo);
@@ -1435,6 +1567,7 @@ document.getElementById('clear-all')?.addEventListener('click', () => {
 });
 
 function loadInitial(): void {
+  stopEdgePan();
   delete taskCardEl.dataset.setup;
   elements.length = 0;
   nodes.forEach((node) => node.remove());

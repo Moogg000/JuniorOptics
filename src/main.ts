@@ -85,6 +85,7 @@ let gridRaf = 0;
 
 const elements: OpticalElement[] = [];
 let records: ExperimentRecord[] = [];
+const NO_PRESET = ''; // 清空后没有选中项，区别于主动选择「自由探索」。
 let activePreset = 'lens';
 type Snapshot = { scene: string; selectedId: string | null; preset: string };
 const historyStack = new HistoryStack<Snapshot>();
@@ -1425,6 +1426,8 @@ document.getElementById('clear-all')?.addEventListener('click', () => {
   nodes.forEach((n) => n.remove());
   nodes.clear();
   records = [];
+  activePreset = NO_PRESET;
+  prediction = '';
   selectedId = null;
   setPlacing(null);
   updateShareUrl();
@@ -1455,7 +1458,7 @@ function loadInitial(): void {
   prediction = '';
   if (data) {
     records = data.records ?? [];
-    activePreset = PRESETS.some((preset) => preset.id === data.activePreset)
+    activePreset = data.activePreset === NO_PRESET || PRESETS.some((preset) => preset.id === data.activePreset)
       ? data.activePreset!
       : 'lens';
     if (activePreset === 'half-lens' || isSpherical(activePreset)) selectInspectorTab('image');

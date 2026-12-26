@@ -323,6 +323,39 @@ test('主光线虚像和 u=f 分支保持安全几何', async ({ page }) => {
   await expect(page.locator('#principal-ray-layer .principal-ray')).toHaveCount(6);
 });
 
+test('清空工作台同步取消预设高亮，撤销、重做和刷新保持一致', async ({ page }) => {
+  const preset = page.locator('[data-preset="tir"]');
+  const active = page.locator('[data-preset][aria-current="true"]');
+  const elements = page.locator('#elements .element');
+  const clear = page.getByRole('button', { name: '清空工作台' });
+  await preset.click();
+  await expect(preset).toHaveAttribute('aria-current', 'true');
+  await expect(elements).toHaveCount(2);
+
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await clear.click();
+  await expect(preset).toHaveAttribute('aria-current', 'true');
+  await expect(elements).toHaveCount(2);
+
+  const expectCleared = async () => {
+    await expect(elements).toHaveCount(0);
+    await expect(active).toHaveCount(0);
+    await expect(page.locator('#task-card')).toContainText('自由探索');
+  };
+  page.once('dialog', (dialog) => dialog.accept());
+  await clear.click();
+  await expectCleared();
+  await page.locator('#undo').click();
+  await expect(preset).toHaveAttribute('aria-current', 'true');
+  await expect(elements).toHaveCount(2);
+  await page.locator('#redo').click();
+  await expectCleared();
+  await page.reload();
+  await expectCleared();
+  await page.locator('[data-preset="free"]').click();
+  await expect(active).toHaveAttribute('data-preset', 'free');
+});
+
 test('自由空场景和活动预设可以通过分享链接恢复', async ({ page }) => {
   await page.getByRole('button', { name: '自由探索' }).click();
   await expect(page.locator('#elements .element')).toHaveCount(0);

@@ -5,7 +5,7 @@ import { elementLabel } from '../engine/elements.js';
 export const TOOL_GROUPS: Array<{ title: string; tools: ElementKind[] }> = [
   { title: '透镜', tools: ['convex-lens', 'concave-lens', 'plano-convex', 'plano-concave'] },
   { title: '面镜', tools: ['plane-mirror', 'concave-mirror', 'convex-mirror'] },
-  { title: '透明介质', tools: ['glass-block', 'prism'] },
+  { title: '透明介质', tools: ['water-tank', 'glass-block', 'semicircle', 'prism'] },
   { title: '光源', tools: ['point-source', 'fan-source', 'parallel-source', 'f-source'] },
   { title: '观察', tools: ['screen', 'blocker'] },
 ];

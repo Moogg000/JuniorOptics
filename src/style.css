@@ -453,3 +453,66 @@ body.high-contrast #screen-view-info > * { color: var(--ink); }
     font-weight: 700;
   }
 }
+
+/* 教材实验 */
+#principal-toggle[hidden], .refraction-lab :is(#main-axis,#axis-arrow,#axis-label,.axis-tick) { display:none; }
+.preset-list button[aria-current="true"] { color: var(--accent-2); border-color: var(--accent-2); background: var(--selected); font-weight: 650; }
+.element .body.mirror-body { fill:none; stroke-width:4; stroke-linecap:round; }
+.element .body.liquid { fill:#2199d51a; stroke:#2683b4; }
+.tank-wall { stroke:#456783; stroke-width:5; stroke-linejoin:round; fill:none; }
+.element-semicircle .body { fill:#208b9820; }
+.degree-tick { stroke:#397183; stroke-width:1.3; }
+.degree-label { text-anchor:middle; font-size:12px; fill:var(--muted); }
+.refraction-lab .ray, .mirror-lab .ray { transition:none; stroke-width:2.5; }
+.mirror-lab:not(.all-samples) .ray { stroke:#bf7020; stroke-opacity:0.94; }
+.mirror-lab.all-samples .ray { stroke-width:1.2; stroke-opacity:0.36; }
+.sv-f.sv-mirror-real, .sv-f.sv-mirror-virtual { stroke:var(--accent-2); stroke-width:4; }
+.sv-f.sv-mirror-virtual { stroke-dasharray:5 4; }
+.refraction-lab .element:is(.element-glass-block, .element-semicircle) .body { fill:#228d9b1c; stroke:#117886; }
+.refraction-lab .element .glass-sheen { display:none; }
+.mirror-lab .axis-tick { display:none; }
+.angle-actions + .hint { margin-bottom:8px; }
+#images, #screen-hits { pointer-events:none; }
+.mirror-lab .f-source-shape { fill:none; stroke-width:4; }
+.mirror-image .screen-f-image { stroke-width:4; }
+.mirror-image.virtual .screen-f-image { stroke-dasharray:6 5; }
+.lab-label { fill:var(--ink); font-size:16px; font-weight:600; paint-order:stroke; stroke:var(--paper); stroke-width:5px; stroke-linejoin:round; }
+.lab-label.normal { font-size:14px; fill:var(--muted); }
+.lab-normal { stroke:#52657b; stroke-dasharray:7 5; stroke-width:1.6; }
+.lab-angle { fill:none; stroke-width:2.5; }
+.lab-angle.incidence { stroke:var(--accent); }
+.lab-angle.refraction { stroke:var(--accent-2); }
+.lab-label.incidence { fill:var(--accent); }
+.lab-label.refraction { fill:var(--accent-2); }
+.lab-arrow { fill:#c53626; }
+.lab-arrow.mirror { fill:#a05a17; }
+.lab-arrow.bounce { fill:#b96054; }
+.lab-origin { fill:white; stroke:var(--ink); stroke-width:2; }
+.grazing { stroke:#c53626; stroke-width:3; stroke-dasharray:8 4; }
+#calc h3 { font-size:14px; margin:9px 0; }
+#calc { font-size:13px; line-height:1.6; }
+.angle-pair, .medium-line, .angle-control { display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap; font-variant-numeric:tabular-nums; }
+.angle-pair { margin:10px 0; }
+.angle-pair span { flex:1; padding:6px 9px; background:var(--surface); border-radius:7px; color:var(--muted); font-size:12px; }
+.angle-pair b { display:block; font-size:18px; color:var(--accent); }
+.angle-pair span:last-child b, .angle-control output { color:var(--accent-2); font-weight:650; }
+.angle-control { margin-top:8px; }
+.angle-control input { width:100%; margin:3px 0; }
+.sample-record { cursor:pointer; padding:6px; color:white; background:var(--accent-2); border:0; border-radius:6px; width:100%; }
+.sample-record:disabled { opacity:.55; }
+.mirror-actions { grid-template-columns:repeat(2, 1fr); }
+.mirror-actions button:nth-child(5) { grid-column:1/-1; }
+.law-actions button:hover { border-color:var(--accent-2); }
+.measurement-table { font-variant-numeric:tabular-nums; margin:10px 0; }
+.measurement-table tbody tr:nth-child(odd) { background:var(--surface); }
+
+@media (min-width:901px) {
+  .preset-list { grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; }
+  .preset-list button { padding:7px 1px; text-align:center; font-size:11.5px; }
+}
+
+@media (min-width:901px) {
+  .preset-list button[data-preset="free"] { order:1; grid-column:1/-1; }
+}
+.refraction-lab .element-prism .body { fill:#228d9b1c; stroke:#117886; }
+.refraction-lab .prism-apex { display:none; }

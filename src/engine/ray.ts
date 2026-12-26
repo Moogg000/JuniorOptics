@@ -2,6 +2,8 @@
 import type { Vec2 } from './vector.js';
 
 export interface Ray {
+  single?: boolean;
+  guide?: boolean;
   sourceId?: string;
   /** F 物点编号。不同孔径位置保留各自的 rayId。 */
   fPoint?: number;
@@ -31,6 +33,7 @@ export function geometryRayId(sourceId: string, index: number): string {
 
 /** 用于绘制的线段 */
 export interface Segment {
+  guide?: boolean;
   fPoint?: number;
   a: Vec2;
   b: Vec2;

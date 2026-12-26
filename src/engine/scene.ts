@@ -12,9 +12,16 @@ export interface SceneElementData {
 }
 
 /** 分享数据格式。v1 曾直接序列化数组；v2 用对象包裹以便安全扩展。 */
-export interface ExperimentRecord {
-  id: string; u: number; v: number | null; description: string; receivable: boolean; observation: string;
+interface RecordBase {
+  id: string; description: string; observation: string;
 }
+export interface ImageRecord extends RecordBase {
+  kind?: 'image'; u: number; v: number | null; receivable: boolean;
+}
+export interface AngleRecord extends RecordBase {
+  kind: 'angle'; incident: number; refracted: number | null; ratio: number | null;
+}
+export type ExperimentRecord = ImageRecord | AngleRecord;
 export interface ScenePayload {
   version: 2;
   elements: SceneElementData[];
@@ -188,8 +195,8 @@ export function sceneData(elements: OpticalElement[]): SceneElementData[] {
     return {
       id: cleanText(e.id, 100),
       kind: e.kind,
-      pos: [round(e.position.x), round(e.position.y)],
-      rot: round(e.rotation, 4),
+      pos: [round(e.position.x, 12), round(e.position.y, 12)],
+      rot: round(e.rotation, 12),
       params: Object.fromEntries(
         Object.entries(e.params).map(([k, v]) => [k, round(v, 4)]),
       ),
@@ -206,8 +213,7 @@ export function sanitizeRecords(data: unknown): ExperimentRecord[] {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
     if (typeof rec.id !== 'string' || rec.id.length === 0 ||
-        !isFiniteNumber(rec.u) || (rec.v !== null && !isFiniteNumber(rec.v)) ||
-        typeof rec.description !== 'string' || typeof rec.receivable !== 'boolean' ||
+        typeof rec.description !== 'string' ||
         typeof rec.observation !== 'string') continue;
     let id = cleanText(rec.id, 100);
     if (usedIds.has(id)) {
@@ -216,6 +222,17 @@ export function sanitizeRecords(data: unknown): ExperimentRecord[] {
         id = `r-safe-${fallbackIndex}`;
       } while (usedIds.has(id));
     }
+    if (rec.kind === 'angle') {
+      if (!isFiniteNumber(rec.incident) || (rec.refracted !== null && !isFiniteNumber(rec.refracted)) ||
+        (rec.ratio !== null && !isFiniteNumber(rec.ratio))) continue;
+      usedIds.add(id);
+      out.push({ kind: 'angle', id, incident: clamp(rec.incident, 0, 90),
+        refracted: rec.refracted === null ? null : clamp(rec.refracted, 0, 90),
+        ratio: rec.ratio === null ? null : clamp(rec.ratio, 0, 10),
+        description: cleanText(rec.description, MAX_DESCRIPTION_LENGTH), observation: sanitizeObservation(rec.observation) });
+      continue;
+    }
+    if (!isFiniteNumber(rec.u) || (rec.v !== null && !isFiniteNumber(rec.v)) || typeof rec.receivable !== 'boolean') continue;
     usedIds.add(id);
     out.push({
       id,

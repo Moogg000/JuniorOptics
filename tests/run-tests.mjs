@@ -701,5 +701,66 @@ ok(refractiveIndex(400) > refractiveIndex(700), 'dispersion order');
   ok(nullable.undo('current')?.value === undefined, 'undefined snapshot remains distinguishable from empty history');
 }
 
+function experiment(id) {
+  return PRESETS.find((p) => p.id === id).elements.map((e, i) => ({
+    id: 'item-' + i, kind: e.kind, params: { ...defaultParams(e.kind), ...e.params },
+    position: { x: e.x, y: e.y }, rotation: (e.rotation ?? 0) * Math.PI / 180,
+  }));
+}
+
+for (const [kind,u,v] of [['concave-mirror',18,9], ['concave-mirror',12,12], ['concave-mirror',9,18],
+  ['concave-mirror',6,null], ['concave-mirror',3,-6], ['convex-mirror',18,-4.5], ['convex-mirror',6,-3]]) {
+  const [source, mirror] = experiment(kind);
+  source.position.x = mirror.position.x - u;
+  const image = computeFImage([source,mirror]);
+  const [marker] = computeImages([source,mirror]);
+  const reflected = traceScene([source,mirror]).segments.filter((seg) => seg.guide && seg.b.x < seg.a.x);
+  const slope = (s) => (s.b.y - s.a.y)/(s.b.x - s.a.x);
+  ok(reflected.length === 2, kind + ' two guide rays');
+  if (v === null) {
+    ok(!image.visible && !marker && close(slope(reflected[0]),slope(reflected[1])), 'mirror focal plane parallel rays');
+  } else {
+    ok(close(image.imageCenter.x,-v) && close(marker.point.x,mirror.position.x-v) && image.real === (v>0)
+      && image.inverted === (v>0) && close(image.magnification,Math.abs(v/u)), kind + ' image side and scale u=' + u);
+    ok(reflected.every((s) => close(s.a.y + (mirror.position.x - v - s.a.x)*slope(s), -3*v/u)), kind + ' guide lines meet at tip u=' + u);
+  }
+  const axial = { origin: { x:-30,y:0.3 }, dir: { x:1,y:0 }, depth:0, wavelength:550, intensity:1 };
+  const hit = intersect(mirror, axial);
+  const [out] = propagate(mirror, axial, hit).rays;
+  ok(out.dir.x < 0 && Math.sign(out.dir.y) === -Math.sign(mirror.params.R) && !intersect(mirror, out),
+    'exact arc has the right orientation and no opposite hemisphere');
+}
+
+{
+  const [source, prism] = experiment('tir-prism');
+  const trace = traceScene([source,prism]);
+  const b = trace.boundaries.get(prism.id);
+  ok(close(b.incident,45) && b.critical < 45 && b.transmitted===null, 'right prism TIR at 45 degrees');
+  ok(trace.segments.length === 4 && close(ang(trace.segments.at(-1)),90), 'right prism turns beam 90 degrees');
+  ok(decodeScene(encodeScene([source,prism]))[1].params.A === 90, 'right prism survives URL roundtrip');
+}
+
+for (const id of ['water-index','glass-index','tir']) {
+  const [source,medium] = experiment(id);
+  const n = medium.params.n;
+  medium.rotation = 0.27;
+  const C = Math.asin(1/n) * 180/Math.PI;
+  for (const i of [0,10,20,30,40,C-0.01,C,C+0.01,50,60,85]) {
+    engine.aimAtInterface(source,medium,i);
+    const trace = traceScene([source,medium]);
+    const b = trace.boundaries.get(medium.id);
+    ok(close(b.incident,i) && b.inside === (id==='tir'), id + ' correct interface ' + i);
+    if (id === 'tir') {
+      ok(b.diameter && close(b.critical,C) && engine.distance(b.point,medium.position)<1e-6,'radial through center');
+      ok(i>C ? b.transmitted===null && b.refracted===null && close(b.reflectance,1)
+        : i===C ? b.refracted===90 : b.refracted<90, 'critical threshold ' + i);
+      const exits = trace.segments.filter((s) => engine.distance(s.a,s.b)>150);
+      ok(exits.length === (i<C ? 2 : 1), 'no propagating transmitted ray beyond critical angle');
+    } else {
+      ok(i===0 ? b.ratio===null && b.refracted===0 : close(b.ratio,n) && b.refracted < i, id + ' Snell ratio ' + i);
+    }
+  }
+}
+
 console.log(`\n引擎测试：${pass} 通过, ${fail} 失败`);
 process.exit(fail ? 1 : 0);

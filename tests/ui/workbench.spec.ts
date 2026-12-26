@@ -869,3 +869,78 @@ test('窄视口工作台和操作区无横向溢出', async ({ page }) => {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   expect(overflow).toBe(false);
 });
+
+
+test('球面镜 F 像、焦点和虚线延长线同步', async ({page}) => {
+  await page.locator('[data-preset="concave-mirror"]').click();
+  const info = page.locator('#screen-view-info');
+  for (const [i, expected] of ['缩小','等大','放大','无穷远','虚像'].entries()) {
+    await page.locator('.mirror-actions button').nth(i).click();
+    await expect(info).toContainText(expected);
+    await expect(page.locator('.mirror-image')).toHaveCount(i === 3 ? 0 : 1);
+    await expect(page.locator('#overlay .virtual-line')).toHaveCount(i === 4 ? 2 : 0);
+  }
+  await page.locator('#toggle-lens').click();
+  await expect(info).toContainText('缩小');
+  await expect(page.locator('.mirror-image.virtual')).toBeVisible();
+  await page.locator('[data-preset="convex-mirror"]').click();
+  await expect(info).toContainText('0.25×');
+  await page.getByRole('tab', {name:'记录'}).click();
+  await page.locator('#add-record').click();
+  await expect(page.locator('.record')).toContainText('正立、缩小的虚像');
+});
+
+test('水缸与玻璃砖的正弦比、垂直入射和六组测量', async ({page}) => {
+  for (const [id,n] of [['water-index','1.330'],['glass-index','1.520']]) {
+    await page.locator(`[data-preset="${id}"]`).click();
+    await expect(page.locator('#calc .katex .mfrac')).toHaveCount(2);
+    await expect(page.locator('#calc')).toContainText(n);
+    const slider = page.getByRole('slider',{name:'入射角'});
+    await slider.press('Home');
+    await expect(page.locator('#calc')).toContainText('0/0');
+    for (let i=0;i<6;i++) {
+      await page.locator('.angle-actions button').nth(i).click();
+      await expect(page.locator('.angle-control output')).toHaveText((i+1)*10+'.00°');
+      await page.locator('.sample-record').click();
+      await expect(page.locator('.sample-record')).toContainText(`已记 ${i+1} 组`);
+    }
+    await page.reload();
+    await page.getByRole('tab',{name:'记录'}).click();
+    await expect(page.locator('.measurement-table tbody tr')).toHaveCount(6);
+    await expect(page.locator('.measurement-table tbody td:last-child')).toHaveText(Array(6).fill(n));
+  }
+});
+
+test('半圆玻璃砖临界角可重现并随折射率更新', async ({page}) => {
+  await page.locator('[data-preset="tir"]').click();
+  const calc = page.locator('#calc');
+  await expect(calc).toContainText('发生全反射');
+  await page.getByRole('button',{name:'30°'}).click();
+  await expect(calc).toContainText('存在反射光和折射光');
+  await page.getByRole('button',{name:'临界角'}).click();
+  const grazing = page.locator('.grazing');
+  await expect(grazing).toHaveCount(1);
+  expect(await grazing.evaluate((el) => {
+    const line = el as SVGLineElement;
+    return line.y1.baseVal.value === line.y2.baseVal.value && line.x2.baseVal.value > line.x1.baseVal.value &&
+      getComputedStyle(line).strokeDasharray !== 'none';
+  })).toBe(true);
+  await expect(calc).toContainText('90.00°');
+  await page.reload();
+  await expect(calc).toContainText('41.81°');
+  await expect(calc).toContainText('90.00°');
+  await page.locator('[data-preset="tir"]').click();
+  await page.getByRole('tab',{name:'参数'}).click();
+  await page.locator('#params [data-key="n"]').press('ArrowRight');
+  await page.getByRole('button',{name:'临界角'}).click();
+  await page.getByRole('tab',{name:'推导'}).click();
+  await expect(calc).toContainText('41.47°');
+  await expect(calc).toContainText('90.00°');
+});
+
+test('全反射棱镜显示直角转向', async ({page}) => {
+  await page.locator('[data-preset="tir-prism"]').click();
+  await expect(page.locator('#calc')).toContainText('45.00°');
+  await expect(page.locator('#calc')).toContainText('转过 90.00°');
+  await expect(page.locator('#rays .ray')).toHaveCount(4);
+});

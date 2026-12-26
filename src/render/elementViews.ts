@@ -10,15 +10,16 @@ function node(tag: string, attrs: Record<string, string>): SVGElement {
   return n;
 }
 
-/** 球面镜弧线（顶点在原点，球心 (R,0)） */
+/** 球面镜弧线（顶点在原点，球心 (-R,0)） */
 function mirrorArc(R: number, D: number, s: number): string {
   const r = Math.abs(R);
+  D = Math.min(D, 2 * r);
   const half = D / 2;
   const N = 24;
   const pts: string[] = [];
   for (let i = 0; i <= N; i++) {
     const y = -half + (i / N) * D;
-    const x = R - Math.sign(R) * Math.sqrt(Math.max(0, r * r - y * y));
+    const x = -R + Math.sign(R) * Math.sqrt(Math.max(0, r * r - y * y));
     pts.push(`${i === 0 ? 'M' : 'L'} ${(x * s).toFixed(2)} ${(-y * s).toFixed(2)}`);
   }
   return pts.join(' ');
@@ -83,7 +84,38 @@ export function createElementNode(el: OpticalElement, s: number): SVGGElement {
     }
     case 'concave-mirror':
     case 'convex-mirror': {
-      g.appendChild(node('path', { class: 'body', d: mirrorArc(p.R ?? 20, p.D ?? 8, s) }));
+      const half = Math.min(p.D / 2, Math.abs(p.R));
+      for (let y = -half; y <= half; y += 0.55) {
+        const x = Math.sign(p.R) * Math.sqrt(p.R ** 2 - y ** 2) - p.R;
+        g.appendChild(node('path', { class: 'hatch', d: `M ${x*s} ${-y*s} l 10 7` }));
+      }
+      const d = mirrorArc(p.R, p.D, s);
+      g.appendChild(node('path', { class: 'mirror-hit', d, stroke: 'transparent', 'stroke-width': '16', fill: 'none' }));
+      g.appendChild(node('path', { class: 'body mirror-body', d }));
+      break;
+    }
+    case 'water-tank': {
+      const x = p.t * s / 2, y = p.w * s / 2;
+      g.appendChild(node('rect', { class: 'body liquid', x: String(-x), y: String(-y), width: String(2*x), height: String(2*y) }));
+      g.appendChild(node('path', { class: 'tank-wall', d: `M ${-x} ${-y-18} V ${y} H ${x} V ${-y-18}` }));
+      for (let k = 1; k < p.w; k++) {
+        g.appendChild(node('path', { class: 'hatch', d: `M ${-x} ${y-k*s} h ${k % 5 ? 7 : 14}` }));
+      }
+      break;
+    }
+    case 'semicircle': {
+      const r = p.radius * s;
+      g.appendChild(node('path', { class: 'body', d: `M ${-r} 0 A ${r} ${r} 0 0 0 ${r} 0 Z` }));
+      for (let k = -90; k <= 90; k += 2) {
+        const angle = k * Math.PI / 180;
+        const x = Math.sin(angle), y = Math.cos(angle), end = r - (k % 10 ? 5 : 12);
+        g.appendChild(node('path', { class: 'degree-tick', d: `M ${r*x} ${r*y} L ${end*x} ${end*y}` }));
+        if (k % 30 === 0 && Math.abs(k) < 90) {
+          const label = node('text', { x: String((r + 17)*x), y: String((r + 17)*y + 4), class: 'degree-label' });
+          label.textContent = Math.abs(k) + '°';
+          g.appendChild(label);
+        }
+      }
       break;
     }
     case 'glass-block': {

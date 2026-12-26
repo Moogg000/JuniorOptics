@@ -1,6 +1,6 @@
 /** 像点计算与初中成像性质描述 */
 import { OpticalElement, LensKind, worldToLocal, localToWorld } from './elements.js';
-import { F_APERTURE_SAMPLES, F_SOURCE_POINTS, maxLensAperture } from './elements.js';
+import { F_APERTURE_SAMPLES, F_SOURCE_POINTS, maxLensAperture, isSpherical } from './elements.js';
 import { rotate } from './vector.js';
 import type { Vec2 } from './vector.js';
 import { REPRESENTATIVE_WAVELENGTHS } from './dispersion.js';
@@ -17,6 +17,14 @@ const LENS_KINDS: LensKind[] = ['convex-lens', 'concave-lens', 'plano-convex', '
 
 export function isLens(kind: string): kind is LensKind {
   return (LENS_KINDS as string[]).includes(kind);
+}
+
+export function isImagingElement(kind: string): boolean {
+  return isLens(kind) || isSpherical(kind);
+}
+
+export function focalLength(el: OpticalElement): number {
+  return isSpherical(el.kind) ? el.params.R / 2 : el.params.f ?? 10;
 }
 
 /** 点光源到元件的物距（沿元件局部 -x 方向为正） */
@@ -43,8 +51,9 @@ export function computeImages(elements: OpticalElement[]): ImageMarker[] {
   const pointSource = elements.find((e) => e.kind === 'point-source' || e.kind === 'fan-source' || e.kind === 'f-source');
 
   for (const el of elements) {
-    if (isLens(el.kind)) {
-      const f = el.params.f ?? 10;
+    if (isImagingElement(el.kind)) {
+      const f = focalLength(el);
+      const side = isSpherical(el.kind) ? -1 : 1;
       if (pointSource) {
         const sourceLocal = worldToLocal(el, pointSource.position);
         const u = -sourceLocal.x;
@@ -54,7 +63,7 @@ export function computeImages(elements: OpticalElement[]): ImageMarker[] {
             const m = -v / u;
             markers.push({
               elementId: el.id,
-              point: localToWorld(el, { x: v, y: m * sourceLocal.y }),
+              point: localToWorld(el, { x: side * v, y: m * sourceLocal.y }),
               type: v > 0 ? 'real' : 'virtual',
               label: v > 0 ? '实像' : '虚像',
             });
@@ -64,30 +73,13 @@ export function computeImages(elements: OpticalElement[]): ImageMarker[] {
         // 无点光源时，若有平行光则标焦点
         const hasParallel = elements.some((e) => e.kind === 'parallel-source');
         if (hasParallel && Math.abs(f) > 1e-6) {
-          markers.push({ elementId: el.id, point: axialPoint(el, f), type: 'real', label: '焦点' });
+          markers.push({ elementId: el.id, point: axialPoint(el, side * f), type: f > 0 ? 'real' : 'virtual', label: '焦点' });
         }
       }
     } else if (el.kind === 'plane-mirror' && pointSource) {
       const local = worldToLocal(el, pointSource.position);
       const img = localToWorld(el, { x: -local.x, y: local.y });
       markers.push({ elementId: el.id, point: img, type: 'virtual', label: '虚像' });
-    } else if ((el.kind === 'concave-mirror' || el.kind === 'convex-mirror') && pointSource) {
-      const R = el.params.R ?? 20;
-      const f = R / 2;
-      const sourceLocal = worldToLocal(el, pointSource.position);
-      const u = -sourceLocal.x;
-      if (u > 1e-6) {
-        const v = imageDistance(f, u);
-        if (v !== null && Number.isFinite(v)) {
-          const m = -v / u;
-          markers.push({
-            elementId: el.id,
-            point: localToWorld(el, { x: v, y: m * sourceLocal.y }),
-            type: v > 0 ? 'real' : 'virtual',
-            label: v > 0 ? '实像' : '虚像',
-          });
-        }
-      }
     }
   }
   return markers;
@@ -99,9 +91,9 @@ export function lensImageDescription(f: number, u: number): string {
   if (u <= 1e-6) return '物体位于透镜光心处；当前不提供该位置成像结论';
   if (f > 0) {
     const twoF = 2 * f;
-    if (u > twoF) return '倒立、缩小的实像';
+    if (u > twoF + 1e-6) return '倒立、缩小的实像';
     if (Math.abs(u - twoF) < 1e-6) return '倒立、等大的实像';
-    if (u > f) return '倒立、放大的实像';
+    if (u > f + 1e-6) return '倒立、放大的实像';
     if (Math.abs(u - f) < 1e-6) return '不成像（成为平行光）';
     return '正立、放大的虚像';
   }
@@ -122,7 +114,7 @@ export interface FImageResult {
 }
 
 /**
- * 计算 F 光源经第一个透镜后的像。
+ * 计算 F 光源经第一个透镜或球面镜后的像。
  * 薄透镜放大率 m = -v/u；像点 = 原始 F 点 × (|m|, m)。
  */
 export function computeFImage(elements: OpticalElement[]): FImageResult {
@@ -131,10 +123,10 @@ export function computeFImage(elements: OpticalElement[]): FImageResult {
     imageCenter: { x: 0, y: 0 }, imagePoints: [],
   };
   const fSource = elements.find((e) => e.kind === 'f-source');
-  const lens = elements.find((e) => isLens(e.kind));
+  const lens = elements.find((e) => isImagingElement(e.kind));
   if (!fSource || !lens) return empty;
 
-  const f = lens.params.f ?? 10;
+  const f = focalLength(lens);
   const u = objectDistance(lens, fSource.position);
   if (u <= 1e-6) return empty;
   const v = imageDistance(f, u);
@@ -143,7 +135,7 @@ export function computeFImage(elements: OpticalElement[]): FImageResult {
   const m = -v / u;
   const h = fSource.params.height ?? 4;
   const fs = h / 4;
-  const imageCenter = { x: v, y: m * worldToLocal(lens, fSource.position).y };
+  const imageCenter = { x: isSpherical(lens.kind) ? -v : v, y: m * worldToLocal(lens, fSource.position).y };
   const relativeRotation = fSource.rotation - lens.rotation;
   const imagePoints = F_SOURCE_POINTS.map((pt) => {
     const offset = rotate({ x: pt.x * fs, y: pt.y * fs }, relativeRotation);
@@ -190,7 +182,7 @@ function fitsScreen(lens: OpticalElement, screen: OpticalElement, image: FImageR
 }
 
 export function fImageFitsScreen(elements: OpticalElement[], tolerance = SCREEN_TOLERANCE): boolean {
-  const lens = elements.find((el) => isLens(el.kind));
+  const lens = elements.find((el) => isImagingElement(el.kind));
   const image = computeFImage(elements);
   return !!lens && image.real && elements.some((screen) =>
     screen.kind === 'screen' && fitsScreen(lens, screen, image, tolerance));
@@ -202,12 +194,12 @@ export function measureFScreen(
   hits: HitsBySource,
   tolerance = SCREEN_TOLERANCE,
 ): FScreenReading | null {
-  const lens = elements.find((el) => isLens(el.kind));
+  const lens = elements.find((el) => isImagingElement(el.kind));
   const source = elements.find((el) => el.kind === 'f-source');
   const image = computeFImage(elements);
   if (!source || !lens || !image.real) return null;
   const wavelengths = source.params.wavelength > 0 ? 1 : REPRESENTATIVE_WAVELENGTHS.length;
-  const aperture = Math.min(1, (lens.params.D ?? 6) / maxLensAperture(lens.params.f ?? 10));
+  const aperture = isSpherical(lens.kind) ? 1 : Math.min(1, (lens.params.D ?? 6) / maxLensAperture(lens.params.f ?? 10));
   let best: FScreenReading | null = null;
   for (const screen of elements) {
     if (screen.kind !== 'screen') continue;

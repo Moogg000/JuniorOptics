@@ -1,11 +1,12 @@
 /** 光路追迹主循环 */
 import {
-  OpticalElement, Hit, intersect, propagate, emitRays,
+  OpticalElement, Hit, BoundaryReading, intersect, propagate, emitRays,
 } from './elements.js';
 import type { Ray, ScreenRayHit, Segment } from './ray.js';
-import { isLens } from './image.js';
+import { isImagingElement } from './image.js';
 
 export interface TraceResult {
+  boundaries: Map<string, BoundaryReading>;
   segments: Segment[];
   /** 光屏 id → 命中点列表 */
   screenHits: Map<string, ScreenRayHit[]>;
@@ -26,8 +27,9 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
   const screenHits = new Map<string, ScreenRayHit[]>();
   const screenHitsBySource = new Map<string, Map<string, ScreenRayHit[]>>();
 
+  const boundaries = new Map<string, BoundaryReading>();
   const queue: Ray[] = [];
-  const lens = obstacles.find((el) => isLens(el.kind));
+  const lens = obstacles.find((el) => isImagingElement(el.kind));
   for (const s of sources) {
     queue.push(...emitRays(s, s.rotation, lens));
   }
@@ -51,7 +53,7 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
 
     if (!best) {
       segments.push({
-        a: ray.origin,
+        a: ray.origin, guide: ray.guide,
         fPoint: ray.fPoint,
         b: { x: ray.origin.x + ray.dir.x * FAR, y: ray.origin.y + ray.dir.y * FAR },
         wavelength: ray.wavelength,
@@ -61,6 +63,12 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
     }
 
     const result = propagate(best.el, ray, best.hit);
+    const boundary = result.boundary;
+    if (boundary && !boundaries.has(best.el.id) &&
+        (best.el.kind !== 'prism' || boundary.inside) &&
+        (best.el.kind !== 'semicircle' || boundary.diameter)) {
+      boundaries.set(best.el.id, boundary);
+    }
     segments.push(...result.segments);
     if (result.screenHits && result.screenHits.length > 0) {
       const hits = result.screenHits.map((point) => ({
@@ -80,5 +88,5 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
     queue.push(...result.rays);
   }
 
-  return { segments, screenHits, screenHitsBySource };
+  return { segments, boundaries, screenHits, screenHitsBySource };
 }

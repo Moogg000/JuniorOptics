@@ -30,7 +30,7 @@
       <main id="stage" aria-labelledby="stage-title">
         <header class="stage-toolbar">
           <h2 id="stage-title">工作台</h2>
-          <label id="principal-toggle"><input id="principal-rays" type="checkbox" /> 显示凸透镜三条主光线</label>
+          <label id="principal-toggle"><input id="principal-rays" type="checkbox" /><span id="principal-label">显示凸透镜三条主光线</span></label>
           <div id="zoom-controls" role="group" aria-label="工作台缩放">
             <button id="zoom-out" type="button" title="缩小" aria-label="缩小">−</button>
             <button id="zoom-reset" type="button" title="重置缩放">100%</button>
@@ -47,7 +47,7 @@
           <g id="screen-hits"></g>
           <g id="images"></g>
           <g id="ghost"></g>
-          <g id="overlay"></g>
+          <g id="overlay" class="overlay"></g>
         </svg>
         <div id="statusbar">
           <span id="coord">坐标：(0.0, 0.0) cm</span>

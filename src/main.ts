@@ -1,7 +1,7 @@
 /** 几何光学实验室 · 主入口 */
 import type { ElementKind, OpticalElement } from './engine/elements.js';
 import {
-  defaultParams, elementLabel, localToWorld, worldToLocal, maxLensAperture,
+  defaultParams, elementLabel, isSpherical, isSample, type BoundaryReading, localToWorld, worldToLocal, maxLensAperture,
   MAX_PARAXIAL_ANGLE_DEG, SOURCE_DEFS, F_APERTURE_SAMPLES, intersect,
 } from './engine/elements.js';
 import type { Vec2 } from './engine/vector.js';
@@ -9,7 +9,7 @@ import { add, normalize, scale, sub } from './engine/vector.js';
 import type { Segment } from './engine/ray.js';
 import { traceScene } from './engine/trace.js';
 import {
-  computeImages, isLens, objectDistance, imageDistance, axialPoint, lensImageDescription,
+  computeImages, isLens, isImagingElement, focalLength, objectDistance, imageDistance, axialPoint, lensImageDescription,
   measureFScreen, screenCapturesImage,
 } from './engine/image.js';
 import type { FScreenReading, ImageMarker } from './engine/image.js';
@@ -19,7 +19,8 @@ import {
   constrainScenePosition,
 } from './engine/scene.js';
 import type { ExperimentRecord } from './engine/scene.js';
-import { PRESETS } from './engine/presets.js';
+import { drawBoundary, drawMirror } from './render/experiments.js';
+import { PRESETS, aimAtInterface } from './engine/presets.js';
 import { viewBox, zoomAt, panView, BASE_W, BASE_H } from './engine/view.js';
 import type { ViewState, ViewBox } from './engine/view.js';
 import { createElementNode } from './render/elementViews.js';
@@ -206,8 +207,13 @@ function snapToOpticalGuide(el: OpticalElement, raw: Vec2): { pos: Vec2; hint: s
  */
 function snapFImageDistance(el: OpticalElement, raw: Vec2): { pos: Vec2; hint: string | null } {
   const fSource = elements.find((e) => e.kind === 'f-source');
-  const lens = elements.find((e) => isLens(e.kind));
-  if (!fSource || !lens || !['f-source', 'screen', 'convex-lens', 'concave-lens', 'plano-convex', 'plano-concave'].includes(el.kind)) {
+  const lens = elements.find((e) => isImagingElement(e.kind));
+  if (lens && isSpherical(lens.kind) && fSource && el === fSource && focalLength(lens) > 0) {
+    const local = worldToLocal(lens, raw);
+    const target = [focalLength(lens), lens.params.R].find((d) => Math.abs(d + local.x) < FOCUS_SNAP);
+    if (target) return { pos: localToWorld(lens, { x: -target, y: local.y }), hint: `物距 u = ${target} cm` };
+  }
+  if (!fSource || !lens || isSpherical(lens.kind) || !['f-source', 'screen', 'convex-lens', 'concave-lens', 'plano-convex', 'plano-concave'].includes(el.kind)) {
     return { pos: raw, hint: null };
   }
   const f = Math.abs(lens.params.f ?? 10);
@@ -303,14 +309,15 @@ function drawOverlay(images: ImageMarker[], segments: Segment[]): void {
   const sel = findEl(selectedId);
   if (!sel) return;
   const p = toPx(sel.position);
+  const dedicated = (sel.kind === 'prism' && activePreset === 'tir-prism') || isSample(sel.kind) || (isSpherical(sel.kind) && elements.some((el) => el.kind === 'f-source'));
 
   // 名称
-  overlayGroup.appendChild(text(p.x + 6, p.y - 10, elementLabel(sel.kind), 'el-name'));
+  if (!dedicated) overlayGroup.appendChild(text(p.x + 6, p.y - 10, elementLabel(sel.kind), 'el-name'));
 
   // 虚像：画反向延长虚线。优先从光线离开元件的位置（透镜面 / 镜面）
   // 连到像点，符合"折射（反射）光线反向延长过像点"的几何关系。
   const imgMark = images.find((m) => m.elementId === sel.id);
-  if (imgMark && imgMark.type === 'virtual') {
+  if (!dedicated && imgMark && imgMark.type === 'virtual') {
     const ip = toPx(imgMark.point);
     // 收集元件出射面上的不同出射点：同一几何光线会按波长分裂出多条副本，
     // 必须按出射点去重，否则会画出两条重合的反向延长线
@@ -348,10 +355,11 @@ function drawOverlay(images: ImageMarker[], segments: Segment[]): void {
   // 焦距
   let f: number | null = null;
   if (isLens(sel.kind)) f = sel.params.f ?? 10;
-  else if (sel.kind === 'concave-mirror' || sel.kind === 'convex-mirror') f = (sel.params.R ?? 20) / 2;
+  else if (!dedicated && isSpherical(sel.kind)) f = focalLength(sel);
 
   if (f !== null && Math.abs(f) > 1e-6) {
-    const marks: Array<[number, string]> = [[f, 'F'], [2 * f, '2F']];
+    const side = isSpherical(sel.kind) ? -1 : 1;
+    const marks: Array<[number, string]> = [[side*f, 'F'], [side*2*f, '2F']];
     if (isLens(sel.kind)) marks.push([-f, 'F'], [-2 * f, '2F']);
     for (const [d, label] of marks) {
       const wp = localToWorld(sel, { x: d, y: 0 });
@@ -367,14 +375,16 @@ function drawOverlay(images: ImageMarker[], segments: Segment[]): void {
         const v = imageDistance(f, u);
         drawDistLine(src.position, sel.position, `u=${u.toFixed(1)}`, 'u');
         if (v !== null && Number.isFinite(v)) {
-          drawDistLine(sel.position, axialPoint(sel, v), `v=${v.toFixed(1)}`, 'v');
+          drawDistLine(sel.position, axialPoint(sel, side*v), `v=${v.toFixed(1)}`, 'v');
         }
       }
     }
   }
 
   // 旋转手柄
-  const handleR = Math.max(3, ((sel.params.D ?? sel.params.w ?? sel.params.W ?? 6) / 2) + 1.5);
+  const handleR = sel.kind === 'semicircle' ? sel.params.radius + 2.4
+    : sel.kind === 'prism' && dedicated ? sel.params.H/2 + 7.5
+    : Math.max(3, ((sel.params.D ?? sel.params.w ?? sel.params.W ?? 6) / 2) + 1.5);
   const hp = toPx(localToWorld(sel, { x: 0, y: -handleR }));
   overlayGroup.appendChild(circle(hp.x, hp.y, 9, 'rotate-ring'));
   const handle = circle(hp.x, hp.y, 6, 'rotate-handle');
@@ -394,21 +404,50 @@ function refreshOptics(): void {
   });
 }
 
+let boundaries = new Map<string, BoundaryReading>();
+
+function currentSample(): OpticalElement | undefined {
+  const selected = findEl(selectedId);
+  if (selected && isSample(selected.kind)) return selected;
+  if (activePreset === 'tir-prism') return elements.find((el) => el.kind === 'prism');
+  return elements.find((el) => isSample(el.kind));
+}
+
 function renderOptics(): void {
+  presetList.querySelectorAll<HTMLButtonElement>('button').forEach((btn) => {
+    btn.setAttribute('aria-current', String(btn.dataset.preset === activePreset));
+  });
   const result = traceScene(elements);
-  drawSegments(raysGroup, result.segments);
+  boundaries = result.boundaries;
+  const firstLens = elements.find((el) => isImagingElement(el.kind));
+  const source = elements.find((el) => el.kind === 'f-source');
+  const mirror = firstLens && isSpherical(firstLens.kind) && source ? firstLens : null;
+  const sample = currentSample();
+  const boundary = sample && boundaries.get(sample.id);
+  const guided = sample && elements.some((el) => el.kind === 'point-source') && !firstLens;
+  svg.classList.toggle('refraction-lab', !!guided);
+  svg.classList.toggle('mirror-lab', !!mirror);
+  const checkbox = must<HTMLInputElement>('principal-rays');
+  const title = must<HTMLLabelElement>('principal-toggle');
+  svg.classList.toggle('all-samples', !!mirror && checkbox.checked);
+  title.hidden = !!guided;
+  must<HTMLSpanElement>('principal-label').textContent = mirror ? ' 显示全部采样光线' : ' 显示凸透镜三条主光线';
+  drawSegments(raysGroup, mirror && !checkbox.checked ? result.segments.filter((seg) => seg.guide !== false) : result.segments);
   const images = computeImages(elements);
   const reading = measureFScreen(elements, result.screenHitsBySource);
-  const firstLens = elements.find((el) => isLens(el.kind));
   const blocked = reading?.brightness === 0 && elements.some((el) => el.kind === 'blocker');
-  drawImages(imagesGroup, blocked
+  drawImages(imagesGroup, blocked || mirror
     ? images.filter((image) => image.elementId !== firstLens?.id) : images);
   drawScreenHits(screenGroup, result.screenHits, elements);
   drawPrincipalRays();
   if (reading?.outline) drawFImage(screenGroup, reading.outline, reading.brightness);
   const sel = findEl(selectedId);
-  renderCalc(calcEl, sel ?? null, elements, images, result.screenHits);
+  const target = guided && (!sel || sel.kind === 'point-source') ? sample :
+    mirror && (!sel || sel.kind === 'f-source') ? mirror : sel;
+  renderCalc(calcEl, target ?? null, elements, images, result.screenHits, target && boundaries.get(target.id));
   drawOverlay(images, result.segments);
+  if (guided && boundary) drawBoundary(overlayGroup, boundary, sample);
+  if (mirror && source && !blocked) drawMirror(overlayGroup, mirror, source, result.segments);
   renderScreenView(screenViewSvg, screenViewInfo, toggleLensBtn, elements, reading);
   updateShareUrl();
   renderTaskCard(reading);
@@ -553,6 +592,7 @@ function endRotationHistory(): void {
 }
 function replaceWithPayload(code: string, preset = activePreset, selection: string | null = null): void {
   const data = decodeScenePayload(`#config=${code}`); if (!data) return;
+  delete taskCardEl.dataset.setup;
   restoring = true; elements.length = 0; nodes.forEach((n) => n.remove()); nodes.clear();
   for (const d of data.elements) elements.push({
     id: d.id ?? nextId(),
@@ -668,18 +708,85 @@ function renderLensLawsTask(lens: OpticalElement, source: OpticalElement): void 
   });
 }
 
+function renderAngleTask(sample: OpticalElement, source: OpticalElement): void {
+  const tir = sample.kind === 'semicircle';
+  const b = boundaries.get(sample.id);
+  const angle = b?.incident ?? 0;
+  const critical = Math.asin(1 / sample.params.n) * 180 / Math.PI;
+  const setAngle = (deg: number) => {
+    aimAtInterface(source, sample, deg);
+    source.position = constrainScenePosition(source.position);
+    updateNodeTransform(source);
+    if (selectedId === source.id) refreshInspector();
+    refreshOptics();
+  };
+  // 保留正在拖动的滑块及键盘焦点。
+  if (taskCardEl.dataset.setup !== sample.id + ':' + source.id) {
+    taskCardEl.dataset.setup = sample.id + ':' + source.id;
+    taskCardEl.innerHTML = `<strong>${tir ? '探究全反射临界角' : '测量折射率'}</strong>
+      <label class="angle-control">入射角 i <output></output>
+        <input aria-label="入射角" type="range" min="0" max="85" step="0.1" /></label>
+      <div class="law-actions angle-actions"></div>
+      <div class="hint">${tir ? '光沿半径射入，观察直径面上的折射光何时消失。' : '以法线为基准读角，记录六组数据，比较正弦比。'}</div>
+      <button class="sample-record" type="button"></button>`;
+    const slider = taskCardEl.querySelector('input')!;
+    slider.oninput = () => { beginParameterHistory('incidence'); setAngle(Number(slider.value)); };
+    slider.onchange = slider.onblur = endParameterHistory;
+    taskCardEl.querySelector('button')!.onclick = addRecord;
+  }
+  taskCardEl.querySelector('input')!.value = String(angle);
+  taskCardEl.querySelector('output')!.textContent = b ? angle.toFixed(2) + '°' : '重新瞄准';
+  const options = tir ? [30, critical, 45, 60] : [10,20,30,40,50,60];
+  const actions = taskCardEl.querySelector<HTMLElement>('.angle-actions')!;
+  actions.style.gridTemplateColumns = tir ? '1fr 1.65fr 1fr 1fr' : 'repeat(6,1fr)';
+  actions.innerHTML = options.map((deg,i) =>
+    `<button type="button" class="${b && Math.abs(angle - deg) < 1e-6 ? 'active' : ''}">${tir && i === 1 ? '临界角' : deg + '°'}</button>`).join('');
+  actions.querySelectorAll('button').forEach((btn, i) => {
+    btn.onclick = () => { saveHistory(); setAngle(options[i]); };
+  });
+  const button = taskCardEl.querySelector<HTMLButtonElement>('.sample-record')!;
+  button.disabled = !b || records.length >= MAX_SCENE_RECORDS;
+  button.textContent = `记录本次测量 · 已记 ${records.length} 组`;
+}
+
+function renderMirrorTask(mirror: OpticalElement, src: OpticalElement): void {
+  const f = focalLength(mirror);
+  const u = objectDistance(mirror, src.position);
+  const options = f > 0 ? LENS_LAWS.map((law) => ({ label: law.label, distance: law.u*f/8 }))
+    : [3,2,1,0.5].map((multiple) => ({ label: `${multiple} |f|`, distance: -multiple*f }));
+  taskCardEl.innerHTML = `<strong>${elementLabel(mirror.kind)} · F 光源</strong>
+    <div class="law-actions mirror-actions">${options.map(({label,distance}) =>
+      `<button type="button" class="${Math.abs(distance-u)<1e-6 ? 'active' : ''}">${label}</button>`).join('')}</div>
+    <div>${u <= 1e-6 ? '将物体移至镜前。' : lensImageDescription(f,u)}</div>
+    <div class="hint">沿主光轴拖动 F 光源。实线表示光路，虚线表示反向延长线或虚像。作图采用近轴近似。</div>`;
+  taskCardEl.querySelectorAll('button').forEach((btn,i) => {
+    btn.onclick = () => {
+      saveHistory();
+      src.position = constrainScenePosition(localToWorld(mirror, { x: -options[i].distance, y: src.params.height / 2 }));
+      src.rotation = mirror.rotation;
+      updateNodeTransform(src);
+      select(mirror.id);
+    };
+  });
+}
+
 function renderTaskCard(reading: FScreenReading | null): void {
-  const preset = PRESETS.find((p) => p.id === activePreset) ?? PRESETS[4];
-  const lens = elements.find((e) => isLens(e.kind));
+  const preset = PRESETS.find((p) => p.id === activePreset) ?? PRESETS.find((p) => p.id === 'free')!;
+  const sample = currentSample();
+  const beam = elements.find((el) => el.kind === 'point-source');
+  const optic = elements.find((el) => isImagingElement(el.kind));
   const src = elements.find((e) => e.kind === 'f-source');
+  if (sample && isSample(sample.kind) && beam && !optic) return renderAngleTask(sample, beam);
+  delete taskCardEl.dataset.setup;
+  if (optic && isSpherical(optic.kind) && src) return renderMirrorTask(optic, src);
+  const lens = elements.find((e) => isLens(e.kind));
   const board = elements.find((e) => e.kind === 'blocker');
   if (preset.id === 'half-lens' && lens && board && src) {
     renderBlockerTask(lens, board, reading);
     return;
   }
-  const fSource = elements.find((e) => e.kind === 'f-source');
-  if (preset.id === 'lens-laws' && lens && fSource) {
-    renderLensLawsTask(lens, fSource);
+  if (preset.id === 'lens-laws' && lens && src) {
+    renderLensLawsTask(lens, src);
     return;
   }
   const f = lens?.params.f ?? 0;
@@ -708,19 +815,35 @@ function renderRecords(): void {
   actions.append(addButton, exportButton, printButton);
   recordsEl.appendChild(actions);
 
-  if (records.length > 0) {
-    const realCount = records.filter((record) => /实像/.test(record.description)).length;
-    const virtualCount = records.filter((record) => /虚像/.test(record.description)).length;
-    const receivableCount = records.filter((record) => record.receivable).length;
+  const imageRecords = records.filter((record) => record.kind !== 'angle');
+  const angleRecords = records.filter((record) => record.kind === 'angle');
+  if (angleRecords.length > 0) {
+    const table = document.createElement('table');
+    table.className = 'law-table measurement-table';
+    table.innerHTML = '<thead><tr><th>组</th><th>i / °</th><th>γ / °</th><th>正弦比</th></tr></thead>';
+    const body = table.createTBody();
+    angleRecords.forEach((r, i) => {
+      const row = body.insertRow();
+      for (const cell of [String(i+1), r.incident.toFixed(2), r.refracted?.toFixed(2) ?? '—', r.ratio?.toFixed(3) ?? '—']) {
+        row.insertCell().textContent = cell;
+      }
+    });
+    recordsEl.append(table);
+  }
+  if (imageRecords.length > 0) {
+    const realCount = imageRecords.filter((record) => /实像/.test(record.description)).length;
+    const virtualCount = imageRecords.filter((record) => /虚像/.test(record.description)).length;
+    const receivableCount = imageRecords.filter((record) => record.receivable).length;
     const findings: string[] = [];
-    if (records.some((record) => /缩小/.test(record.description))) findings.push('出现了倒立缩小的实像');
-    if (records.some((record) => /等大/.test(record.description))) findings.push('出现了倒立等大的实像');
-    if (records.some((record) => /放大的实像/.test(record.description))) findings.push('出现了倒立放大的实像');
-    if (records.some((record) => /虚像/.test(record.description))) findings.push('物距小于焦距时出现正立放大的虚像');
-    if (records.some((record) => /平行光/.test(record.description))) findings.push('物距等于焦距时出射光趋于平行');
+    if (imageRecords.some((record) => /缩小的实像/.test(record.description))) findings.push('出现了倒立缩小的实像');
+    if (imageRecords.some((record) => /等大/.test(record.description))) findings.push('出现了倒立等大的实像');
+    if (imageRecords.some((record) => /放大的实像/.test(record.description))) findings.push('出现了倒立放大的实像');
+    if (imageRecords.some((record) => /放大的虚像/.test(record.description))) findings.push('物距小于焦距时出现正立放大的虚像');
+    if (imageRecords.some((record) => /缩小的虚像/.test(record.description))) findings.push('出现了正立缩小的虚像');
+    if (imageRecords.some((record) => /平行光/.test(record.description))) findings.push('物距等于焦距时出射光趋于平行');
     const summary = document.createElement('div');
     summary.className = 'record-summary';
-    summary.textContent = `自动总结：共 ${records.length} 次观测，其中实像 ${realCount} 次、虚像 ${virtualCount} 次，可由光屏承接 ${receivableCount} 次。${findings.join('；') || '继续改变物距，可以比较五种成像规律。'}。`;
+    summary.textContent = `自动总结：共 ${imageRecords.length} 次观测，其中实像 ${realCount} 次、虚像 ${virtualCount} 次，可由光屏承接 ${receivableCount} 次。${findings.join('；') || '继续改变物距，可以比较五种成像规律。'}。`;
     recordsEl.appendChild(summary);
 
     const chartTitle = document.createElement('h3');
@@ -729,8 +852,8 @@ function renderRecords(): void {
     recordsEl.appendChild(chartTitle);
     const chart = svgEl('svg', { class: 'record-chart', viewBox: '0 0 320 190', role: 'img', 'aria-label': '物距与像距实验数据图表' });
     const left = 38, right = 308, top = 14, bottom = 158;
-    const finiteV = records.flatMap((record) => record.v === null ? [] : [Math.abs(record.v)]);
-    const maxValue = Math.max(8, ...records.map((record) => Math.abs(record.u)), ...finiteV);
+    const finiteV = imageRecords.flatMap((record) => record.v === null ? [] : [Math.abs(record.v)]);
+    const maxValue = Math.max(8, ...imageRecords.map((record) => Math.abs(record.u)), ...finiteV);
     const scale = Math.min(maxValue, 80);
     const xOf = (u: number) => left + Math.max(0, Math.min(scale, u)) / scale * (right - left);
     const yOf = (v: number) => bottom - (Math.max(-scale, Math.min(scale, v)) + scale) / (2 * scale) * (bottom - top);
@@ -740,7 +863,7 @@ function renderRecords(): void {
     const xLabel = text(right - 14, yOf(0) - 6, 'u', 'chart-label');
     const yLabel = text(left + 6, top + 10, 'v', 'chart-label');
     chart.append(xLabel, yLabel);
-    records.forEach((record, index) => {
+    imageRecords.forEach((record, index) => {
       const x = xOf(record.u);
       if (record.v === null) {
         chart.appendChild(svgEl('path', { d: `M ${x - 5} ${top + 4} L ${x + 5} ${top + 4} L ${x} ${top - 5} Z`, class: 'chart-infinity' }));
@@ -759,7 +882,7 @@ function renderRecords(): void {
   if (records.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'hint';
-    empty.textContent = '尚无记录。选择凸透镜场景后可记录物距、像距和性质。';
+    empty.textContent = '可记录物距与像距，或入射角、折射角和正弦比。';
     recordsEl.appendChild(empty);
   }
   for (const record of records) {
@@ -776,9 +899,11 @@ function renderRecords(): void {
       refreshOptics();
     });
     const summary = document.createElement('b');
-    summary.textContent = `u=${record.u.toFixed(1)} cm，v=${record.v === null ? '—' : record.v.toFixed(1) + ' cm'}`;
+    summary.textContent = record.kind === 'angle' ? angleSummary(record) : `u=${record.u.toFixed(1)} cm，v=${record.v === null ? '—' : record.v.toFixed(1) + ' cm'}`;
     const detail = document.createElement('div');
-    detail.textContent = `${record.description}；${record.receivable ? '可承接' : '不可承接'}`;
+    detail.textContent = record.kind === 'angle' ? record.description
+      : /面镜/.test(record.description) ? `${record.description} · ${record.receivable ? '光屏已接收' : '光屏未接收'}`
+      : `${record.description}；${record.receivable ? '可承接' : '不可承接'}`;
     const input = document.createElement('input');
     input.dataset.note = record.id;
     input.value = record.observation;
@@ -817,7 +942,9 @@ function renderRecords(): void {
     const list = document.createElement('ol');
     for (const record of records) {
       const item = document.createElement('li');
-      item.textContent = `物距 u=${record.u.toFixed(1)} cm；像距 v=${record.v === null ? '无穷远' : record.v.toFixed(1) + ' cm'}；性质：${record.description}；承接：${record.receivable ? '可承接' : '不可承接'}；观察：${record.observation || '无补充'}`;
+      item.textContent = record.kind === 'angle'
+        ? `${record.description} · ${angleSummary(record)} · 正弦比 ${record.ratio?.toFixed(3) ?? '—'} ${record.observation}`
+        : `物距 u=${record.u.toFixed(1)} cm；像距 v=${record.v === null ? '无穷远' : record.v.toFixed(1) + ' cm'}；性质：${record.description}；承接：${record.receivable ? '可承接' : '不可承接'}；观察：${record.observation || '无补充'}`;
       list.appendChild(item);
     }
     printReportEl.appendChild(list);
@@ -828,24 +955,41 @@ function renderRecords(): void {
   exportButton.addEventListener('click', exportCsv);
   printButton.addEventListener('click', () => window.print());
 }
+function angleSummary(r: Extract<ExperimentRecord, { kind: 'angle' }>): string {
+  return `i = ${r.incident.toFixed(2)}°，γ = ${r.refracted === null ? '—' : r.refracted.toFixed(2) + '°'}`;
+}
+
 function addRecord(): void {
   if (records.length >= MAX_SCENE_RECORDS) {
     snapHintEl.textContent = `最多保存 ${MAX_SCENE_RECORDS} 条记录`;
     return;
   }
-  const lens = elements.find((e) => isLens(e.kind));
+  const lens = elements.find((e) => isImagingElement(e.kind));
   const src = elements.find((e) => e.kind === 'f-source' || e.kind === 'point-source' || e.kind === 'fan-source');
+  const sample = currentSample();
+  if (sample && !lens) {
+    const b = traceScene(elements).boundaries.get(sample.id);
+    if (!b) return;
+    saveHistory();
+    const state = b.refracted === null ? '全反射' : b.refracted === 90 ? '临界角' : b.inside ? '射向空气' : '从空气入射';
+    records.push({ id: nextRecordId(), kind: 'angle', incident: b.incident, refracted: b.refracted, ratio: b.ratio,
+      description: `${elementLabel(sample.kind)} n=${Number(b.index.toFixed(4))} · ${state}`, observation: '' });
+    updateShareUrl();
+    refreshOptics();
+    return;
+  }
   if (!lens || !src) return;
   saveHistory();
   const u = objectDistance(lens, src.position);
-  const v = imageDistance(lens.params.f ?? 10, u);
+  const v = imageDistance(focalLength(lens), u);
   const trace = traceScene(elements);
   const receivable = screenCapturesImage(elements, lens, src, trace.screenHitsBySource);
   records.push({
     id: nextRecordId(),
     u,
     v,
-    description: lensImageDescription(lens.params.f ?? 10, u),
+    description: isSpherical(lens.kind) && u <= 1e-6 ? '物体未放在镜前'
+      : (isSpherical(lens.kind) ? elementLabel(lens.kind) + ' · ' : '') + lensImageDescription(focalLength(lens), u),
     receivable,
     observation: '',
   });
@@ -854,21 +998,19 @@ function addRecord(): void {
   refreshOptics();
 }
 function exportCsv(): void {
-  const header = '物距u(cm),像距v(cm),像的性质,可在光屏承接,观察结论';
+  const angles = records.some((r) => r.kind === 'angle');
+  const header = '物距u(cm),像距v(cm),实验现象,光屏已承接,观察结论' + (angles ? ',入射角i(°),折射角γ(°),正弦比' : '');
   const csv = '\ufeff' + [
     header,
-    ...records.map((r) => [
-      r.u,
-      r.v ?? '',
-      r.description,
-      r.receivable ? '是' : '否',
-      r.observation,
-    ].map(escapeCsvCell).join(',')),
+    ...records.map((r) => (r.kind === 'angle'
+      ? ['', '', r.description, '', r.observation, r.incident.toFixed(4), r.refracted?.toFixed(4) ?? '', r.ratio?.toFixed(4) ?? '']
+      : [r.u, r.v ?? '', r.description, r.receivable ? '是' : '否', r.observation, ...(angles ? ['','',''] : [])]
+    ).map(escapeCsvCell).join(',')),
   ].join('\r\n');
   const a = document.createElement('a');
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   a.href = url;
-  a.download = '凸透镜实验记录.csv';
+  a.download = '光学实验记录.csv';
   a.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -882,11 +1024,16 @@ function loadPreset(id: string): void {
   records = [];
   activePreset = id;
   prediction = '';
-  if (id === 'half-lens') selectInspectorTab('image');
+  setPlacing(null);
+  if (isSpherical(id)) must<HTMLInputElement>('principal-rays').checked = false;
+  if (id === 'half-lens' || isSpherical(id)) selectInspectorTab('image');
+  if (['tir','tir-prism','water-index','glass-index'].includes(id)) selectInspectorTab('calc');
   for (const p of preset.elements) {
-    addElement(p.kind, { x: p.x, y: p.y }, 0, { ...defaultParams(p.kind), ...p.params }, false);
+    addElement(p.kind, { x: p.x, y: p.y }, p.rotation ?? 0, { ...defaultParams(p.kind), ...p.params }, false);
   }
-  select(null);
+  const experiment = elements.find((el) => isSpherical(el.kind) ||
+    (el.kind === 'prism' && id === 'tir-prism') || (isSample(el.kind) && id !== 'glass'));
+  select(experiment?.id ?? null);
   syncAll();
   updateShareUrl();
 }
@@ -995,7 +1142,16 @@ function removeElement(id: string): void {
 
 /** 切换场景中第一个透镜的凸/凹类型 */
 function toggleLensType(): void {
-  const lens = elements.find((e) => isLens(e.kind));
+  const lens = elements.find((e) => isImagingElement(e.kind));
+  if (lens && isSpherical(lens.kind)) {
+    saveHistory();
+    lens.kind = lens.kind === 'concave-mirror' ? 'convex-mirror' : 'concave-mirror';
+    lens.params.R *= -1;
+    if (isSpherical(activePreset)) activePreset = lens.kind;
+    rebuildNode(lens);
+    select(lens.id);
+    return;
+  }
   if (!lens) return;
   saveHistory();
   const absF = Math.abs(lens.params.f ?? 10);
@@ -1276,6 +1432,7 @@ document.getElementById('clear-all')?.addEventListener('click', () => {
 });
 
 function loadInitial(): void {
+  delete taskCardEl.dataset.setup;
   elements.length = 0;
   nodes.forEach((node) => node.remove());
   nodes.clear();
@@ -1301,7 +1458,8 @@ function loadInitial(): void {
     activePreset = PRESETS.some((preset) => preset.id === data.activePreset)
       ? data.activePreset!
       : 'lens';
-    if (activePreset === 'half-lens') selectInspectorTab('image');
+    if (activePreset === 'half-lens' || isSpherical(activePreset)) selectInspectorTab('image');
+    if (['tir','tir-prism','water-index','glass-index'].includes(activePreset)) selectInspectorTab('calc');
     for (const d of data.elements) {
       elements.push({
         id: d.id ?? nextId(), kind: d.kind,

@@ -1,7 +1,7 @@
 /** F 像轮廓的屏幕正视预览；侧视光屏命中仍由追迹结果单独显示。 */
 import type { OpticalElement } from '../engine/elements.js';
-import { F_SOURCE_EDGES, dirToWorld, localToWorld, worldToLocal } from '../engine/elements.js';
-import { computeFImage, imageDistance, isLens, objectDistance, screenAlignedWithLens, SCREEN_TOLERANCE, F_FOCUS_SPREAD } from '../engine/image.js';
+import { F_SOURCE_EDGES, isSpherical, dirToWorld, localToWorld, worldToLocal } from '../engine/elements.js';
+import { computeFImage, imageDistance, isImagingElement, focalLength, objectDistance, screenAlignedWithLens, SCREEN_TOLERANCE, F_FOCUS_SPREAD } from '../engine/image.js';
 import type { FImageResult, FScreenReading } from '../engine/image.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -26,10 +26,10 @@ function focusHint(
   const { screen, brightness } = reading;
   if (!brightness) {
     return { blurred: false, text: elements.some((el) => el.kind === 'blocker')
-      ? '光屏未收到成像光线。试着移开遮光板。' : '请将光屏移到透镜的出射光路上。' };
+      ? '光屏未收到成像光线。试着移开遮光板。' : '请将光屏移到出射光路上，并避开入射光。' };
   }
   if (!screenAlignedWithLens(screen, lens)) {
-    return { blurred: false, text: '请先将光屏转到与透镜平行。' };
+    return { blurred: false, text: '请先将光屏转到垂直于主光轴。' };
   }
 
   // 沿光屏法线对焦，转换到工作台坐标后再指示方向。
@@ -51,29 +51,33 @@ export function renderScreenView(
   reading: FScreenReading | null,
 ): void {
   const data: FImageResult = computeFImage(elements);
-  const lens = elements.find((el) => isLens(el.kind));
+  const lens = elements.find((el) => isImagingElement(el.kind));
   const fSource = elements.find((el) => el.kind === 'f-source');
 
+  const mirror = lens && isSpherical(lens.kind);
+  const toggleMirror = lens?.kind === 'convex-mirror' ? '切换为凹面镜' : '切换为凸面镜';
   if (!data.visible || !lens || !fSource) {
     svg.style.display = 'none';
     const u = lens && fSource ? -worldToLocal(lens, fSource.position).x : null;
-    const f = lens ? Math.abs(lens.params.f ?? 10) : 0;
+    const f = lens ? focalLength(lens) : 0;
     infoEl.innerHTML = u !== null && Math.abs(u - f) < 1e-6
       ? '<p class="hint">F 光源位于焦点：出射光平行，像在无穷远，光屏无法接到像。等大倒立实像应放在 u = v = 2f。</p>'
       : !fSource && !lens
-      ? '<p class="hint">添加 F 光源和透镜后显示屏上成像。</p>'
+      ? '<p class="hint">添加 F 光源和透镜或球面镜后显示成像。</p>'
       : !fSource ? '<p class="hint">添加 F 光源后显示成像预览。</p>'
-      : lens ? '<p class="hint">请将 F 光源放在透镜的入射侧。</p>'
-      : '<p class="hint">添加透镜后显示成像预览。</p>';
+      : lens ? '<p class="hint">请将 F 光源放在元件的入射侧。</p>'
+      : '<p class="hint">添加透镜或球面镜后显示成像预览。</p>';
     toggleBtn.disabled = !lens;
-    toggleBtn.textContent = '切换凸/凹透镜';
+    toggleBtn.textContent = mirror ? toggleMirror : '切换凸/凹透镜';
     return;
   }
 
   svg.style.display = '';
   const captured = !!reading?.outline;
-  const hint = data.real && !captured ? focusHint(elements, lens, data, reading) : null;
-  const state = captured ? 'sv-captured' : hint?.blurred ? 'sv-blurred' : 'sv-theoretical';
+  const hint = data.real && !captured
+    ? mirror && !reading ? { blurred: false, text: '镜前实像可用光屏承接，放置时应避开入射光。' }
+    : focusHint(elements, lens, data, reading) : null;
+  const state = mirror && !reading ? (data.real ? 'sv-mirror-real' : 'sv-mirror-virtual') : captured ? 'sv-captured' : hint?.blurred ? 'sv-blurred' : 'sv-theoretical';
 
   // 计算像点包围盒，缩放适配面板
   let maxY = 0, maxX = 0;
@@ -86,10 +90,10 @@ export function renderScreenView(
   const fit = Math.min(
     maxY > 0.01 ? halfH / maxY : 10,
     maxX > 0.01 ? halfW / maxX : 10,
-    13,
+    mirror ? 31 : 13,
   );
 
-  const cx = PANEL_W / 2;
+  const cx = PANEL_W / 2 - (mirror ? maxX * fit / 2 : 0);
   const cy = PANEL_H / 2;
   const px = data.imagePoints.map((pt) => ({
     x: cx + pt.x * fit,
@@ -125,7 +129,7 @@ export function renderScreenView(
   }));
 
   // 像点标记
-  for (const pt of px) {
+  if (!mirror) for (const pt of px) {
     contour.appendChild(svgNode('circle', {
       cx: pt.x.toFixed(1), cy: pt.y.toFixed(1), r: '2',
       class: `sv-dot ${state}`,
@@ -134,19 +138,19 @@ export function renderScreenView(
 
   // 信息文字
   const m = data.magnification;
-  const sizeText = m > 1.02 ? '放大' : m < 0.98 ? '缩小' : '等大';
+  const sizeText = m > 1 + 1e-6 ? '放大' : m < 1 - 1e-6 ? '缩小' : '等大';
   const dirText = data.inverted ? '倒立' : '正立';
   const statusText = captured ? '屏上实像清晰' : hint?.blurred ? '有模糊的实像' : '';
-  const f = Math.abs(lens.params.f ?? 10);
+  const f = mirror ? focalLength(lens) : Math.abs(focalLength(lens));
   const u = objectDistance(lens, fSource.position);
-  const v = imageDistance(lens.params.f ?? 10, u);
+  const v = imageDistance(focalLength(lens), u);
   const defocus = reading && data.real && v !== null
     ? Math.abs(worldToLocal(lens, reading.screen.position).x - data.imageCenter.x)
     : null;
   const measurements = `<div class="sv-measures">
       <span>焦距 f <b>${f.toFixed(1)} cm</b></span>
       <span>物距 u <b>${u.toFixed(1)} cm</b></span>
-      <span>像距 v <b>${v === null ? '∞' : `${Math.abs(v).toFixed(1)} cm`}</b></span>
+      <span>像距 v <b>${v === null ? '∞' : `${(mirror ? v : Math.abs(v)).toFixed(1)} cm`}</b></span>
     </div>`;
   const blurReading = reading && !captured && reading.brightness > 0 && defocus !== null
     ? `<span class="sv-spread">离焦 ${defocus.toFixed(1)} cm · 光斑 RMS ${reading.spread.toFixed(2)} cm</span>`
@@ -164,5 +168,5 @@ export function renderScreenView(
   toggleBtn.disabled = false;
   const lensKind = lens.kind;
   const isConvex = lensKind === 'convex-lens' || lensKind === 'plano-convex';
-  toggleBtn.textContent = isConvex ? '切换为凹透镜' : '切换为凸透镜';
+  toggleBtn.textContent = mirror ? toggleMirror : isConvex ? '切换为凹透镜' : '切换为凸透镜';
 }

@@ -1,3 +1,5 @@
+import { TELESCOPE_PRESET_ID } from '../engine/presets.js';
+
 export const LIFE_QUESTIONS = [
   {
     preset: 'half-lens',
@@ -56,12 +58,12 @@ export const LIFE_QUESTIONS = [
     step: '观察三棱镜右边展开的色带。点选左侧光源，在「参数」里把波长从白光改为一种颜色，看看色带会怎样变化。',
   },
   {
-    preset: 'tir-prism',
+    preset: TELESCOPE_PRESET_ID,
     visual: 'binoculars',
     topic: '双筒望远镜 · 全反射',
     title: '望远镜里的棱镜怎么让光拐直角？',
-    preview: '跟着一束光，看看它在哪里拐了 90°。',
-    step: '从左向右沿实线跟踪光束，找出它在直角棱镜的哪一面转了 90°。再打开「推导」，比较那一面的入射角和临界角。',
+    preview: '跟着 F 光源的光线，看看它怎样在上方光屏投出横着的 F。',
+    step: '沿红色实线从左往右看，光线在棱镜斜面转了 90°，射向上方的光屏。在「成像」比较光屏上的横向 F 和左边直立的 F。',
   },
 ] as const;
 

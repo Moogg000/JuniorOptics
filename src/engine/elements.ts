@@ -305,6 +305,7 @@ function nextRay(origin: Vec2, dir: Vec2, ray: Ray, lensId = ray.lensId): Ray {
     sourceId: ray.sourceId,
     fPoint: ray.fPoint,
     lensId,
+    tirPrismId: ray.tirPrismId,
     rayId: ray.rayId,
     origin, dir, wavelength: ray.wavelength,
     intensity: ray.intensity * 0.995, depth: ray.depth + 1,
@@ -393,6 +394,7 @@ export function propagate(el: OpticalElement, ray: Ray, hit: Hit): PropagationRe
     if (!transmitted || grazing || (observe && boundary.reflectance > 0)) {
       const start = mediumBoundaryOrigin(entry, hit.normal, inside);
       const bounce = nextRay(start, reflected, ray);
+      if (el.kind === 'prism' && !transmitted) bounce.tirPrismId = el.id;
       bounce.single = false;
       bounce.intensity *= boundary.reflectance;
       rays.push(bounce);
@@ -610,7 +612,7 @@ export function emitRays(
     for (const [i, pt] of F_SOURCE_POINTS.entries()) {
       const offset = rotate(scale(pt, fs), el.rotation);
       if (!lens || !center || Math.abs(center.x) < 1e-6 || dot(sub(lens.position, el.position), dir) <= 0) {
-        for (const w of wavelengths) pushRay(i, add(el.position, offset), dir, w);
+        for (const w of wavelengths) pushRay(i, add(el.position, offset), dir, w, i);
         continue;
       }
       // 侧视光路中所有物点共用一个物平面，F 的横笔宽度只用于正视轮廓。

@@ -1,6 +1,12 @@
 import { localToWorld, type OpticalElement, type ElementKind } from './elements.js';
 
 export interface Preset { id: string; title: string; goal: string; hint: string; elements: Array<{ kind: ElementKind; x: number; y: number; rotation?: number; params?: Record<string, number> }>; }
+export const TELESCOPE_PRESET_ID = 'telescope-prism';
+
+const rightAnglePrism = {
+  kind: 'prism', x: -5 / Math.SQRT2, y: 5 / Math.SQRT2, rotation: 45, params: { A: 90, H: 10 },
+} as const;
+
 export const PRESETS: Preset[] = [
   // f=8、u=v=16：保持 2f 成像，同时给默认视野左右各留出 4 cm 余白。
   { id: 'lens', title: '凸透镜成像', goal: '将 F 光源置于 u = 2f，并把光屏移到清晰像面。', hint: '拖动 F 与光屏，靠近 2f 会自动吸附。', elements: [{ kind: 'f-source', x: -16, y: 0, params: { height: 4, wavelength: 0 } }, { kind: 'convex-lens', x: 0, y: 0, params: { f: 8, D: 10, n: 1.5 } }, { kind: 'screen', x: 16, y: 0, params: { W: 10 } }] },
@@ -28,7 +34,12 @@ export const PRESETS: Preset[] = [
   ] },
   { id: 'tir-prism', title: '全反射棱镜', goal: '观察直角棱镜如何让光路转过 90°。', hint: '让激光垂直射入直角边，在斜边处测量入射角。', elements: [
     { kind: 'point-source', x: -15, y: 0, params: { wavelength: 635 } },
-    { kind: 'prism', x: -5 / Math.SQRT2, y: 5 / Math.SQRT2, rotation: 45, params: { A: 90, H: 10 } },
+    rightAnglePrism,
+  ] },
+  { id: TELESCOPE_PRESET_ID, title: '望远镜棱镜', goal: '观察 F 光源的光线经直角棱镜折转，在上方光屏投出横向的 F。', hint: '拖动上方光屏，在「成像」观察投影如何变化。', elements: [
+    { kind: 'f-source', x: -15.4, y: 0.63, params: { height: 4, wavelength: 635 } },
+    rightAnglePrism,
+    { kind: 'screen', x: 0.62, y: 14.35, rotation: 90, params: { W: 10 } },
   ] },
   { id: 'glass', title: '玻璃砖侧移', goal: '验证出射光线与入射光线平行并存在侧移。', hint: '选择玻璃砖查看计算读数。', elements: [{ kind: 'parallel-source', x: -18, y: 0, params: { wavelength: 550, rays: 3, spacing: 1, angle: 10 } }, { kind: 'glass-block', x: 0, y: 0, params: { n: 1.5, t: 5, w: 12 } }] },
   { id: 'prism', title: '三棱镜色散', goal: '比较红光和紫光的偏折大小。', hint: '使用白光平行光源观察分光。', elements: [{ kind: 'parallel-source', x: -18, y: 0, params: { wavelength: 0, rays: 5, spacing: 1, angle: 0 } }, { kind: 'prism', x: 0, y: 0, params: { A: 60, H: 7 } }] },

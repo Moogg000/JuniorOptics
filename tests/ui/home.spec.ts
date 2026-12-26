@@ -25,12 +25,58 @@ test('首页每次进入重新抽取三张不同卡片', async ({ page }) => {
   await cards.first().click();
   await expect(page.locator('#question-title')).toContainText('棱镜怎么让光拐直角');
   await expect(page.locator('#elements .element-prism')).toBeVisible();
+  await expect(page.getByRole('tab', { name: '成像' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.sv-prism-projection')).toBeVisible();
 
   await page.goBack();
   await expect(page.locator('#home-title')).toBeVisible();
   await page.reload();
   await expect(cards).toHaveCount(3);
   expect(await destinations()).toEqual(first);
+});
+
+test('望远镜光屏接到横向 F，分享重开也显示投影', async ({ page }) => {
+  await page.goto('/#experiment=telescope-prism');
+  const screen = page.locator('#elements .element-screen');
+  const projection = page.locator('.sv-prism-projection');
+  await expect(page.locator('#elements .element-f-source')).toBeVisible();
+  await expect(screen).toHaveAttribute('transform', /rotate\(-90\.00\)/);
+  await expect(page.locator('#screen-view-info')).toContainText('屏上投影');
+  const litPositions = await page.locator('#screen-hits .screen-hit').evaluateAll((hits) =>
+    [...new Set(hits.map((hit) => hit.getAttribute('cx')))],
+  );
+  expect(litPositions).toHaveLength(3);
+
+  const coordinates = (await projection.getAttribute('d'))!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+  const [stemLeft, stemY, stemRight, stemEndY, armX, armY, armEndX, armEndY] = coordinates;
+  expect(stemRight).toBeGreaterThan(stemLeft);
+  expect(stemY).toBe(stemEndY);
+  expect(armX).toBe(armEndX);
+  expect(armY).not.toBe(armEndY);
+
+  await page.getByRole('tab', { name: '推导' }).click();
+  await expect(page.locator('#calc')).toContainText('转过 90.00°');
+  await expect(page).toHaveURL(/#config=/);
+  await page.reload();
+  await expect(page.getByRole('tab', { name: '成像' })).toHaveAttribute('aria-selected', 'true');
+  await expect(projection).toBeVisible();
+
+  const bar = (await screen.locator('.screen-body').boundingBox())!;
+  const start = { x: bar.x + bar.width / 2, y: bar.y + bar.height / 2 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + bar.width, start.y, { steps: 5 });
+  await page.mouse.up();
+  await expect(projection).toHaveCount(0);
+  await expect(page.locator('#screen-view-info')).toContainText('光屏还未收到完整的 F 投影');
+  await page.keyboard.press('Control+z');
+  await expect(projection).toBeVisible();
+
+  await page.locator('#elements .element-prism').click();
+  await page.keyboard.press('Delete');
+  await expect(page.locator('#elements .element-prism')).toHaveCount(0);
+  await expect(projection).toHaveCount(0);
+  await expect(page.locator('#screen-view-info')).toContainText('添加 F 光源、直角棱镜和光屏');
 });
 
 test('首页生活问题可直接打开预设并验证半遮挡', async ({ page }) => {

@@ -20,7 +20,7 @@ import {
 } from './engine/scene.js';
 import type { ExperimentRecord } from './engine/scene.js';
 import { drawApparentDepth, drawBoundary, drawMirror } from './render/experiments.js';
-import { PRESETS, aimAtInterface } from './engine/presets.js';
+import { PRESETS, TELESCOPE_PRESET_ID, aimAtInterface } from './engine/presets.js';
 import { viewBox, zoomAt, panView, fitView, edgeSpeed, BASE_W, BASE_H } from './engine/view.js';
 import type { ViewState } from './engine/view.js';
 import { createElementNode } from './render/elementViews.js';
@@ -504,7 +504,8 @@ function renderOptics(): void {
     if (sample.kind === 'water-tank') drawApparentDepth(overlayGroup, boundary, sample, result.segments);
   }
   if (mirror && source) drawMirror(overlayGroup, mirror, source, result.segments, transmission);
-  renderScreenView(screenViewSvg, screenViewInfo, toggleLensBtn, elements, reading, transmission.brightness, warning);
+  renderScreenView(screenViewSvg, screenViewInfo, toggleLensBtn, elements, reading, result, warning,
+    activePreset === TELESCOPE_PRESET_ID);
   updateShareUrl();
   renderTaskCard(reading, warning);
   renderRecords();
@@ -1104,13 +1105,13 @@ function loadPreset(id: string): void {
   prediction = '';
   setPlacing(null);
   if (isSpherical(id)) must<HTMLInputElement>('principal-rays').checked = false;
-  if (id === 'half-lens' || isSpherical(id)) selectInspectorTab('image');
+  if (id === 'half-lens' || id === TELESCOPE_PRESET_ID || isSpherical(id)) selectInspectorTab('image');
   if (['tir','tir-prism','water-index','glass-index'].includes(id)) selectInspectorTab('calc');
   for (const p of preset.elements) {
     addElement(p.kind, { x: p.x, y: p.y }, p.rotation ?? 0, { ...defaultParams(p.kind), ...p.params }, false);
   }
   const experiment = elements.find((el) => isSpherical(el.kind) ||
-    (el.kind === 'prism' && id === 'tir-prism') || (isSample(el.kind) && id !== 'glass'));
+    (el.kind === 'prism' && (id === 'tir-prism' || id === TELESCOPE_PRESET_ID)) || (isSample(el.kind) && id !== 'glass'));
   fitAfterRender = true;
   select(experiment?.id ?? null);
   syncAll();
@@ -1543,7 +1544,8 @@ buildToolbox(must<HTMLDivElement>('tool-list'), (kind) => {
   setPlacing(placing === kind ? null : kind);
 });
 const presetList = must<HTMLDivElement>('preset-list');
-presetList.innerHTML = PRESETS.map((p) => `<button type="button" data-preset="${p.id}" title="${p.goal}">${p.title}</button>`).join('');
+presetList.innerHTML = PRESETS.filter((p) => p.id !== TELESCOPE_PRESET_ID)
+  .map((p) => `<button type="button" data-preset="${p.id}" title="${p.goal}">${p.title}</button>`).join('');
 presetList.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((button) => button.addEventListener('click', () => loadPreset(button.dataset.preset ?? 'free')));
 inspectorTabs.forEach((tab) => tab.addEventListener('click', () => selectInspectorTab(tab.dataset.tab ?? 'params')));
 drawGrid(gridGroup);
@@ -1621,7 +1623,7 @@ function loadInitial(data: ReturnType<typeof decodeScenePayload>): void {
     activePreset = data.activePreset === NO_PRESET || PRESETS.some((preset) => preset.id === data.activePreset)
       ? data.activePreset!
       : 'lens';
-    if (activePreset === 'half-lens' || isSpherical(activePreset)) selectInspectorTab('image');
+    if (activePreset === 'half-lens' || activePreset === TELESCOPE_PRESET_ID || isSpherical(activePreset)) selectInspectorTab('image');
     if (['tir','tir-prism','water-index','glass-index'].includes(activePreset)) selectInspectorTab('calc');
     for (const d of data.elements) {
       elements.push({
@@ -1629,6 +1631,10 @@ function loadInitial(data: ReturnType<typeof decodeScenePayload>): void {
         position: { x: d.pos[0], y: d.pos[1] },
         rotation: d.rot, params: { ...defaultParams(d.kind), ...d.params },
       });
+    }
+    if (activePreset === TELESCOPE_PRESET_ID) {
+      fitAfterRender = true;
+      select(elements.find((el) => el.kind === 'prism')?.id ?? null);
     }
     syncAll();
     return;
@@ -1657,11 +1663,12 @@ function openRoute(moveFocus = false): void {
   }
 
   const question = LIFE_QUESTIONS.find(({ preset }) => hash === `#experiment=${preset}`);
-  const data = question || hash === '#lab' ? null : decodeScenePayload(hash);
+  const preset = question?.preset ?? (hash === '#experiment=tir-prism' ? 'tir-prism' : null);
+  const data = preset || hash === '#lab' ? null : decodeScenePayload(hash);
   loadInitial(data);
-  if (question) {
-    loadPreset(question.preset);
-    if (question.preset === 'concave-mirror') {
+  if (preset) {
+    loadPreset(preset);
+    if (preset === 'concave-mirror') {
       const mirror = elements.find((el) => el.kind === 'concave-mirror');
       const source = elements.find((el) => el.kind === 'f-source');
       if (mirror && source) setMirrorObjectDistance(mirror, source, focalLength(mirror) / 2);

@@ -95,7 +95,8 @@ export function traceScene(elements: OpticalElement[]): TraceResult {
     segments.push(...result.segments);
     if (result.screenHits && result.screenHits.length > 0) {
       const hits = result.screenHits.map((point) => ({
-        rayId: ray.rayId, sourceId: ray.sourceId, lensId: ray.lensId, fPoint: ray.fPoint, point, wavelength: ray.wavelength,
+        rayId: ray.rayId, sourceId: ray.sourceId, lensId: ray.lensId, tirPrismId: ray.tirPrismId,
+        fPoint: ray.fPoint, point, wavelength: ray.wavelength,
       }));
       const arr = screenHits.get(best.el.id) ?? [];
       arr.push(...hits);

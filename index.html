@@ -44,15 +44,23 @@
         <div class="toolbox-head">
           <img class="brand-icon" src="%BASE_URL%icon-192.png" alt="" />
           <h1>几何光学实验室</h1>
+          <button id="mobile-toolbox-toggle" type="button" aria-controls="toolbox-content" aria-expanded="true">
+            <span>收起预设和工具</span>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m3 7 3-3 3 3" />
+            </svg>
+          </button>
         </div>
-        <h2 id="presets-heading" class="toolbox-section-title">预设实验</h2>
-        <div id="preset-list" class="preset-list" role="group" aria-labelledby="presets-heading"></div>
-        <h2 class="toolbox-section-title">光学工具库</h2>
-        <div id="tool-list"></div>
-        <details id="tool-help" class="tool-help">
-          <summary>使用提示</summary>
-          <p class="hint">点击元件添加到工作台；拖拽元件靠近主光轴会自动吸附。滚轮缩放，空格 / 中键拖动平移。</p>
-        </details>
+        <div id="toolbox-content">
+          <h2 id="presets-heading" class="toolbox-section-title">预设实验</h2>
+          <div id="preset-list" class="preset-list" role="group" aria-labelledby="presets-heading"></div>
+          <h2 class="toolbox-section-title">光学工具库</h2>
+          <div id="tool-list"></div>
+          <details id="tool-help" class="tool-help">
+            <summary>使用提示</summary>
+            <p class="hint">点击元件添加到工作台；拖拽元件靠近主光轴会自动吸附。滚轮缩放，空格 / 中键拖动平移。</p>
+          </details>
+        </div>
       </aside>
 
       <main id="stage" aria-labelledby="stage-title">
@@ -135,5 +143,6 @@
     </div>
     <section id="print-report-content" aria-hidden="true"></section>
     <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/ui/mobileToolbox.ts"></script>
   </body>
 </html>

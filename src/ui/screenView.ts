@@ -1,8 +1,10 @@
 /** F 像轮廓的屏幕正视预览；侧视光屏命中仍由追迹结果单独显示。 */
 import type { OpticalElement } from '../engine/elements.js';
-import { F_SOURCE_EDGES, isSpherical, dirToWorld, localToWorld, worldToLocal } from '../engine/elements.js';
+import { F_SOURCE_EDGES, F_SOURCE_POINTS, isSpherical, dirToWorld, localToWorld, worldToLocal } from '../engine/elements.js';
 import { computeFImage, imageDistance, isImagingElement, focalLength, objectDistance, screenAlignedWithLens, SCREEN_TOLERANCE, F_FOCUS_SPREAD } from '../engine/image.js';
 import type { FImageResult, FScreenReading } from '../engine/image.js';
+import type { Vec2 } from '../engine/vector.js';
+import type { TraceResult } from '../engine/trace.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -15,6 +17,70 @@ function svgNode(tag: string, attrs: Record<string, string>): SVGElement {
 const PANEL_W = 220;
 const PANEL_H = 150;
 const PADDING = 18;
+
+function drawScreen(svg: SVGSVGElement): void {
+  const cy = String(PANEL_H / 2);
+  svg.style.display = '';
+  svg.replaceChildren(
+    svgNode('rect', {
+      x: '10', y: '10', width: String(PANEL_W - 20), height: String(PANEL_H - 20),
+      rx: '2', class: 'sv-screen',
+    }),
+    svgNode('line', {
+      x1: '12', y1: cy, x2: String(PANEL_W - 12), y2: cy, class: 'sv-axis',
+    }),
+  );
+}
+
+function contourPath(points: Vec2[]): string {
+  return F_SOURCE_EDGES.map(([a, b]) =>
+    `M ${points[a].x.toFixed(1)} ${points[a].y.toFixed(1)} L ${points[b].x.toFixed(1)} ${points[b].y.toFixed(1)}`
+  ).join(' ');
+}
+
+function renderPrismProjection(
+  svg: SVGSVGElement,
+  infoEl: HTMLElement,
+  elements: OpticalElement[],
+  source: OpticalElement | undefined,
+  hitsBySource: TraceResult['screenHitsBySource'],
+): void {
+  const prism = elements.find((element) => element.kind === 'prism');
+  const screens = elements.filter((element) => element.kind === 'screen');
+  svg.replaceChildren();
+  svg.style.display = 'none';
+  if (!prism || !source || !screens.length) {
+    infoEl.innerHTML = '<p class="hint">添加 F 光源、直角棱镜和光屏后显示投影。</p>';
+    return;
+  }
+  const width = Math.max(...F_SOURCE_POINTS.map((point) => point.x));
+  const heightScale = source.params.height / 4;
+  for (const screen of screens) {
+    const hits = hitsBySource.get(screen.id)?.get(source.id) ?? [];
+    const arrivals = F_SOURCE_POINTS.map(() => [] as number[]);
+    for (const hit of hits) {
+      if (hit.tirPrismId === prism.id && hit.fPoint !== undefined) {
+        arrivals[hit.fPoint].push(-worldToLocal(screen, hit.point).y);
+      }
+    }
+    if (arrivals.some((group) => group.length === 0)) continue;
+    const fit = Math.min(
+      (PANEL_W - 2 * PADDING) / screen.params.W,
+      (PANEL_H - 2 * PADDING) / (width * heightScale),
+    );
+    // 二维追迹给出沿屏方向的坐标，垂直于画布的坐标沿用 F 的横笔宽度。
+    const points = arrivals.map((group, i) => ({
+      x: PANEL_W / 2 + group.reduce((sum, x) => sum + x, 0) / group.length * fit,
+      y: PANEL_H / 2 + (F_SOURCE_POINTS[i].x - width / 2) * heightScale * fit,
+    }));
+    drawScreen(svg);
+    svg.appendChild(svgNode('path', { d: contourPath(points), fill: 'none', class: 'sv-f sv-captured sv-prism-projection' }));
+    infoEl.innerHTML = '<strong class="sv-desc">横向 F · 屏上投影</strong>' +
+      '<span class="sv-note">棱镜改变平行光的传播方向。正视轮廓的横向位置取自光屏上的光斑。</span>';
+    return;
+  }
+  infoEl.innerHTML = '<p class="hint">光屏还未收到完整的 F 投影。把光屏移到棱镜出射光路上，并检查是否有遮挡。</p>';
+}
 
 function focusHint(
   elements: OpticalElement[],
@@ -49,8 +115,9 @@ export function renderScreenView(
   toggleBtn: HTMLButtonElement,
   elements: OpticalElement[],
   reading: FScreenReading | null,
-  transmission: number,
+  trace: TraceResult,
   warning: string,
+  prismProjection: boolean,
 ): void {
   const data: FImageResult = computeFImage(elements);
   const lens = elements.find((el) => isImagingElement(el.kind));
@@ -60,7 +127,13 @@ export function renderScreenView(
   const toggleMirror = lens?.kind === 'convex-mirror' ? '切换为凹面镜' : '切换为凸面镜';
   const convex = lens?.kind === 'convex-lens' || lens?.kind === 'plano-convex';
   toggleBtn.disabled = !lens;
+  toggleBtn.hidden = prismProjection && !lens;
   toggleBtn.textContent = mirror ? toggleMirror : !lens ? '切换凸/凹透镜' : convex ? '切换为凹透镜' : '切换为凸透镜';
+  if (prismProjection && !lens) {
+    renderPrismProjection(svg, infoEl, elements, fSource, trace.screenHitsBySource);
+    return;
+  }
+  const transmission = trace.transmission.brightness;
   const brightness = reading?.brightness ?? transmission;
   const meter = reading || transmission < 1
     ? `<div class="sv-light"><span>相对亮度</span><meter min="0" max="1" value="${brightness}" aria-label="相对亮度"></meter><b>${Math.round(brightness * 100)}%</b></div>` : '';
@@ -84,7 +157,6 @@ export function renderScreenView(
     return;
   }
 
-  svg.style.display = '';
   const captured = !!reading?.outline;
   const hint = data.real && !captured
     ? mirror && !reading ? { blurred: false, text: '镜前实像可用光屏承接，放置时应避开入射光。' }
@@ -112,22 +184,7 @@ export function renderScreenView(
     y: cy - pt.y * fit,
   }));
 
-  // 清空并重绘
-  while (svg.firstChild) svg.removeChild(svg.firstChild);
-  svg.appendChild(svgNode('rect', {
-    x: '10', y: '10', width: String(PANEL_W - 20), height: String(PANEL_H - 20),
-    rx: '2', class: 'sv-screen',
-  }));
-  svg.appendChild(svgNode('line', {
-    x1: '12', y1: String(cy), x2: String(PANEL_W - 12), y2: String(cy),
-    class: 'sv-axis',
-  }));
-
-  // F 轮廓
-  let d = '';
-  for (const [a, b] of F_SOURCE_EDGES) {
-    d += `M ${px[a].x.toFixed(1)} ${px[a].y.toFixed(1)} L ${px[b].x.toFixed(1)} ${px[b].y.toFixed(1)} `;
-  }
+  drawScreen(svg);
   const contour = svgNode('g', { class: 'sv-contour' });
   contour.style.opacity = String(brightness);
   if (reading) {
@@ -136,7 +193,7 @@ export function renderScreenView(
   }
   svg.appendChild(contour);
   contour.appendChild(svgNode('path', {
-    d, fill: 'none',
+    d: contourPath(px), fill: 'none',
     class: `sv-f ${state}`,
   }));
 

@@ -212,7 +212,8 @@ export function buildCalcHtml(el: OpticalElement, elements: OpticalElement[], im
       <p class="hint">镜前像距为正，镜后为负。凹面镜焦距为正，凸面镜为负。</p></details>`;
   }
 
-  if (isSample(el.kind) || (el.kind === 'prism' && pointSource?.kind === 'point-source' && boundary)) {
+  if (isSample(el.kind) || (el.kind === 'prism' && boundary &&
+    (pointSource?.kind === 'point-source' || pointSource?.kind === 'f-source'))) {
     const n = el.kind === 'prism' ? boundary!.index.toFixed(4) : fmt(p.n);
     const exit = boundary?.inside ?? el.kind === 'semicircle';
     const name = el.kind === 'water-tank' ? (p.n === 1.33 ? '水' : '液体') : '玻璃';

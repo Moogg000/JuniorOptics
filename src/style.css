@@ -363,6 +363,7 @@ h2 {
 
 .toolbox-head { display: flex; align-items: center; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .toolbox-head h1 { margin: 0; font-size: 15px; line-height: 1.3; }
+#mobile-toolbox-toggle { display: none; }
 .brand-icon { width: 30px; height: 30px; border-radius: 8px; object-fit: cover; }
 .toolbox-section-title { color: var(--muted); font-size: 12px; }
 
@@ -572,7 +573,27 @@ dialog { border:1px solid var(--line); border-radius:8px; color:var(--ink); } kb
 
 @media (max-width: 900px) {
   #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; padding: 8px; }
-  #toolbox { padding: 10px 12px; max-height: 46vh; }
+  #toolbox { display: flex; flex-direction: column; padding: 4px 12px; max-height: 46dvh; }
+  #toolbox-content { overflow-y: auto; }
+  #toolbox:has(#mobile-toolbox-toggle[aria-expanded="false"]) #toolbox-content { display: none; }
+  #mobile-toolbox-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: auto;
+    min-height: 44px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--accent-2);
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  #mobile-toolbox-toggle:hover { background: var(--selected); }
+  #mobile-toolbox-toggle[aria-expanded="false"] svg { transform: rotate(180deg); }
   #inspector { display: none; position: fixed; z-index: 20; bottom: 56px; left: 8px; right: 8px; padding: 12px; max-height: min(72dvh, calc(100dvh - 64px)); box-shadow: 0 6px 24px #19314b33; }
   body.panel-open #inspector { display: block; }
   .stage-toolbar .stage-home { display: none; }
@@ -588,7 +609,8 @@ dialog { border:1px solid var(--line); border-radius:8px; color:var(--ink); } kb
   #mobile-panel-toggle { flex: 1; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--ink); padding: 10px; font-size: 13px; font-weight: 650; }
   #mobile-panel-toggle::after { content: '⌃'; margin-left: 6px; }
   #mobile-panel-toggle[aria-expanded="true"]::after { content: '⌄'; }
-  .toolbox-head { padding-bottom: 8px; }
+  .toolbox-head { flex-shrink: 0; padding-bottom: 0; }
+  .toolbox-head:has(#mobile-toolbox-toggle[aria-expanded="false"]) { border-bottom: 0; }
   .toolbox-section-title { margin: 8px 0 5px; }
   .preset-list { display: flex; overflow-x: auto; margin: 0; padding: 2px; }
   .preset-list button { flex-shrink: 0; }

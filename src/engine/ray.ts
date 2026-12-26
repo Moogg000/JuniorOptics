@@ -9,6 +9,8 @@ export interface Ray {
   fPoint?: number;
   /** 最近一次通过的透镜，区分成像光线和绕过口径的直射光。 */
   lensId?: string;
+  /** 最近一次发生全反射的棱镜。 */
+  tirPrismId?: string;
   /** 同一几何光线的各波长副本共享此 ID。 */
   rayId: string;
   origin: Vec2;
@@ -23,6 +25,7 @@ export interface ScreenRayHit {
   sourceId?: string;
   fPoint?: number;
   lensId?: string;
+  tirPrismId?: string;
   point: Vec2;
   wavelength: number;
 }

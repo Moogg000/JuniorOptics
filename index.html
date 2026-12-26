@@ -11,7 +11,35 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <div id="app">
+    <div id="home">
+      <header class="home-header">
+        <div class="home-brand">
+          <img class="brand-icon" src="%BASE_URL%icon-192.png" alt="" />
+          <span>几何光学实验室</span>
+        </div>
+        <a class="home-workbench" href="#lab">打开工作台 <span aria-hidden="true">↗</span></a>
+      </header>
+      <main class="home-main" aria-labelledby="home-title">
+        <section class="home-hero">
+          <div class="home-intro">
+            <h1 id="home-title" tabindex="-1">从生活里发现光学</h1>
+            <p>选一个你见过的现象，动手改变光的路线，看看会发生什么。</p>
+          </div>
+          <div class="hero-optics" aria-hidden="true">
+            <span class="hero-lens"></span>
+            <span class="hero-ray hero-ray-top"></span>
+            <span class="hero-ray hero-ray-middle"></span>
+            <span class="hero-ray hero-ray-bottom"></span>
+            <span class="hero-focus"></span>
+          </div>
+        </section>
+        <section class="home-questions" aria-labelledby="questions-title">
+          <h2 id="questions-title">你想试试哪个问题？</h2>
+          <div id="question-list" class="question-list"></div>
+        </section>
+      </main>
+    </div>
+    <div id="app" hidden>
       <aside id="toolbox" class="panel">
         <div class="toolbox-head">
           <img class="brand-icon" src="%BASE_URL%icon-192.png" alt="" />
@@ -29,7 +57,8 @@
 
       <main id="stage" aria-labelledby="stage-title">
         <header class="stage-toolbar">
-          <h2 id="stage-title">工作台</h2>
+          <a class="stage-home" href="#home">首页</a>
+          <h2 id="stage-title" tabindex="-1">工作台</h2>
           <label id="principal-toggle"><input id="principal-rays" type="checkbox" /><span id="principal-label">显示凸透镜三条主光线</span></label>
           <div id="zoom-controls" role="group" aria-label="工作台缩放">
             <button id="zoom-out" type="button" title="缩小" aria-label="缩小">−</button>
@@ -42,6 +71,10 @@
             </button>
           </div>
         </header>
+        <section id="question-guide" class="question-guide" aria-labelledby="question-title" hidden>
+          <h3 id="question-title"></h3>
+          <p id="question-step"></p>
+        </section>
         <svg id="workbench" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid meet">
           <g id="grid"></g>
           <line id="main-axis" x1="0" y1="300" x2="800" y2="300"></line>
@@ -94,7 +127,10 @@
         <section id="tab-records" class="inspector-pane" role="tabpanel" hidden><div id="records"></div></section>
         <section id="task-card" class="task-card" aria-live="polite"></section>
       </aside>
-      <button id="mobile-panel-toggle" type="button" aria-controls="inspector" aria-expanded="false">实验面板</button>
+      <div class="mobile-actions">
+        <a class="stage-home" href="#home">首页</a>
+        <button id="mobile-panel-toggle" type="button" aria-controls="inspector" aria-expanded="false">实验面板</button>
+      </div>
       <dialog id="shortcut-dialog"><h2>快捷键</h2><p><kbd>?</kbd> 帮助　<kbd>Ctrl/Cmd + Z</kbd> 撤销　<kbd>Ctrl/Cmd + Shift + Z</kbd> 重做</p><p><kbd>Delete</kbd> 删除所选元件　<kbd>Esc</kbd> 取消放置　<kbd>1–4</kbd> 切换面板</p><button id="close-shortcuts">关闭</button></dialog>
     </div>
     <section id="print-report-content" aria-hidden="true"></section>

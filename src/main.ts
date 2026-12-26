@@ -31,6 +31,7 @@ import { buildToolbox } from './ui/toolbox.js';
 import { renderInspector, renderCalc } from './ui/inspector.js';
 import { renderScreenView } from './ui/screenView.js';
 import { HistoryStack } from './ui/history.js';
+import { LIFE_QUESTIONS, renderHomeQuestions } from './ui/home.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -41,6 +42,11 @@ function must<T extends Element>(id: string): T {
 }
 
 const svg = must<SVGSVGElement>('workbench');
+const home = must<HTMLElement>('home');
+const app = must<HTMLElement>('app');
+const questionGuide = must<HTMLElement>('question-guide');
+const questionTitle = must<HTMLHeadingElement>('question-title');
+const questionStep = must<HTMLParagraphElement>('question-step');
 const elementsGroup = must<SVGGElement>('elements');
 const raysGroup = must<SVGGElement>('rays');
 const imagesGroup = must<SVGGElement>('images');
@@ -820,6 +826,12 @@ function renderMirrorTask(mirror: OpticalElement, src: OpticalElement, warning: 
 }
 
 function renderTaskCard(reading: FScreenReading | null, warning: string): void {
+  const question = LIFE_QUESTIONS.find(({ preset }) => preset === activePreset);
+  questionGuide.hidden = !question;
+  if (question && questionTitle.textContent !== question.title) {
+    questionTitle.textContent = question.title;
+    questionStep.textContent = question.step;
+  }
   const preset = PRESETS.find((p) => p.id === activePreset) ?? PRESETS.find((p) => p.id === 'free')!;
   const sample = currentSample();
   const beam = elements.find((el) => el.kind === 'point-source');
@@ -1481,6 +1493,7 @@ window.addEventListener('blur', () => {
 });
 
 window.addEventListener('keydown', (e) => {
+  if (app.hidden) return;
   const target = e.target;
   const editingText = target instanceof HTMLElement &&
     (target.isContentEditable || target instanceof HTMLTextAreaElement ||
@@ -1512,6 +1525,7 @@ window.addEventListener('keyup', (e) => {
 });
 
 /* ---------- 初始化 ---------- */
+renderHomeQuestions(must<HTMLElement>('question-list'));
 buildToolbox(must<HTMLDivElement>('tool-list'), (kind) => {
   setPlacing(placing === kind ? null : kind);
 });
@@ -1566,7 +1580,7 @@ document.getElementById('clear-all')?.addEventListener('click', () => {
   syncAll();
 });
 
-function loadInitial(): void {
+function loadInitial(data: ReturnType<typeof decodeScenePayload>): void {
   stopEdgePan();
   delete taskCardEl.dataset.setup;
   elements.length = 0;
@@ -1586,8 +1600,8 @@ function loadInitial(): void {
   panLast = null;
   historyStack.clear();
   setPlacing(null);
+  selectInspectorTab('params');
 
-  const data = decodeScenePayload(location.hash);
   prediction = '';
   if (data) {
     records = data.records ?? [];
@@ -1613,6 +1627,31 @@ function loadInitial(): void {
   select(null);
 }
 
-loadInitial();
-window.addEventListener('hashchange', loadInitial);
+function openRoute(moveFocus = false): void {
+  const hash = location.hash;
+  const showHome = !hash || hash === '#home';
+  home.hidden = !showHome;
+  app.hidden = showHome;
+  if (moveFocus) {
+    window.scrollTo(0, 0);
+    document.body.classList.remove('panel-open');
+    mobilePanelToggle.setAttribute('aria-expanded', 'false');
+  }
+  if (showHome) {
+    if (moveFocus) must<HTMLElement>('home-title').focus();
+    return;
+  }
+
+  const question = LIFE_QUESTIONS.find(({ preset }) => hash === `#experiment=${preset}`);
+  const data = question || hash === '#lab' ? null : decodeScenePayload(hash);
+  loadInitial(data);
+  if (question) {
+    loadPreset(question.preset);
+    historyStack.clear();
+  }
+  if (moveFocus) must<HTMLElement>('stage-title').focus();
+}
+
+openRoute();
+window.addEventListener('hashchange', () => openRoute(true));
 applyView();

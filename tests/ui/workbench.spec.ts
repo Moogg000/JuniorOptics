@@ -6,7 +6,7 @@ function sceneCode(payload: unknown): string {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#lab');
   await page.evaluate(() => document.fonts.ready);
   await expect(page.locator('#workbench')).toBeVisible();
 });

@@ -990,12 +990,19 @@ function renderRecords(): void {
       target.observation = sanitizeObservation(input.value);
       input.value = target.observation;
       updateShareUrl();
-      refreshOptics();
+      renderPrintReport();
     });
     row.append(del, summary, detail, input);
     recordsEl.appendChild(row);
   }
 
+  renderPrintReport();
+  addButton.addEventListener('click', addRecord);
+  exportButton.addEventListener('click', exportCsv);
+  printButton.addEventListener('click', () => window.print());
+}
+
+function renderPrintReport(): void {
   printReportEl.replaceChildren();
   const heading = document.createElement('h1');
   heading.textContent = '几何光学实验报告';
@@ -1024,10 +1031,6 @@ function renderRecords(): void {
     printReportEl.appendChild(list);
   }
   printReportEl.appendChild(conclusion);
-
-  addButton.addEventListener('click', addRecord);
-  exportButton.addEventListener('click', exportCsv);
-  printButton.addEventListener('click', () => window.print());
 }
 function angleSummary(r: Extract<ExperimentRecord, { kind: 'angle' }>): string {
   return `i = ${r.incident.toFixed(2)}°，γ = ${r.refracted === null ? '—' : r.refracted.toFixed(2) + '°'}`;
@@ -1071,7 +1074,6 @@ function addRecord(): void {
   });
   updateShareUrl();
   renderRecords();
-  refreshOptics();
 }
 function exportCsv(): void {
   const angles = records.some((r) => r.kind === 'angle');

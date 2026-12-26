@@ -68,21 +68,27 @@ test('工具库按钮支持键盘 Enter/Space 放置模式', async ({ page }) =>
   await expect(page.locator('#snap-hint')).toContainText('放置模式');
 });
 
-test('光具座模式显示刻度并让新增元件落在主光轴', async ({ page }) => {
-  const bench = page.locator('#bench-mode');
-  await expect(bench).toHaveAttribute('aria-pressed', 'false');
-  await bench.click();
-  await expect(bench).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('#bench-ruler .bench-rail')).toHaveCount(1);
+test('工作台支持自由放置元件并在靠近主光轴时吸附', async ({ page }) => {
   await page.locator('#tool-list .tool-group-toggle').last().click();
-  await page.locator('#tool-list button[data-tool="screen"]').click();
-  const bounds = await page.locator('#workbench').boundingBox();
-  expect(bounds).not.toBeNull();
-  if (!bounds) return;
-  await page.mouse.click(bounds.x + bounds.width * 0.7, bounds.y + bounds.height * 0.25);
-  await expect(page.locator('#elements .element-screen.selected')).toHaveAttribute('transform', /300\.00/);
-  await bench.click();
-  await expect(page.locator('#bench-ruler .bench-rail')).toHaveCount(0);
+  const screenTool = page.locator('#tool-list button[data-tool="screen"]');
+  const workbench = page.locator('#workbench');
+  const ghost = page.locator('#ghost .element-screen');
+  const selected = page.locator('#elements .element-screen.selected');
+
+  for (const { y, position } of [
+    { y: 150, position: /^translate\([\d.]+ (149|150)\.\d+\)/ },
+    { y: 295, position: /^translate\([\d.]+ 300\.00\)/ },
+  ]) {
+    await screenTool.click();
+    const point = await workbench.evaluate((svg, y) => {
+      const { x, y: clientY } = new DOMPoint(550, y).matrixTransform((svg as SVGSVGElement).getScreenCTM()!);
+      return { x, y: clientY };
+    }, y);
+    await page.mouse.move(point.x, point.y);
+    await expect(ghost).toHaveAttribute('transform', position);
+    await page.mouse.click(point.x, point.y);
+    await expect(selected).toHaveAttribute('transform', position);
+  }
 });
 
 test('五种成像规律实验可以切换物距并显示教学结论', async ({ page }) => {
@@ -852,7 +858,14 @@ test('窄视口工作台和操作区无横向溢出', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await expect(page.locator('#workbench')).toBeVisible();
-  await expect(page.locator('#mobile-panel-toggle')).toBeVisible();
+  const panelToggle = page.getByRole('button', { name: '实验面板' });
+  await expect(panelToggle).toBeVisible();
+  await expect(page.locator('#inspector')).toBeHidden();
+  await panelToggle.click();
+  await expect(panelToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#inspector')).toBeVisible();
+  await panelToggle.click();
+  await expect(page.getByRole('group', { name: '工作台缩放' })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   expect(overflow).toBe(false);
 });

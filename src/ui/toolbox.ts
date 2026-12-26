@@ -20,7 +20,7 @@ export function buildToolbox(container: HTMLElement, onAdd: (kind: ElementKind) 
     heading.type = 'button';
     const expanded = index === 0 || group.title === '光源';
     heading.setAttribute('aria-expanded', String(expanded));
-    heading.innerHTML = `<span>${group.title}</span><span class="tool-group-count">${group.tools.length}</span><span class="tool-group-chevron">⌄</span>`;
+    heading.innerHTML = `<span>${group.title}</span><span class="tool-group-chevron" aria-hidden="true">⌄</span>`;
     const list = document.createElement('ul');
     list.hidden = !expanded;
     for (const kind of group.tools) {

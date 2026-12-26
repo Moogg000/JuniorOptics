@@ -54,7 +54,6 @@ const axisLine = must<SVGLineElement>('main-axis');
 const axisArrow = must<SVGPolygonElement>('axis-arrow');
 const axisLabel = must<SVGTextElement>('axis-label');
 const gridGroup = must<SVGGElement>('grid');
-const benchRulerGroup = must<SVGGElement>('bench-ruler');
 const zoomLabel = must<HTMLButtonElement>('zoom-reset');
 const zoomInBtn = must<HTMLButtonElement>('zoom-in');
 const zoomOutBtn = must<HTMLButtonElement>('zoom-out');
@@ -65,8 +64,6 @@ const principalGroup = svgEl('g', { id: 'principal-ray-layer' }) as SVGGElement;
 raysGroup.after(principalGroup);
 const recordsEl = must<HTMLDivElement>('records');
 const printReportEl = must<HTMLElement>('print-report-content');
-const benchModeBtn = must<HTMLButtonElement>('bench-mode');
-benchModeBtn.setAttribute('aria-pressed', 'false');
 const taskCardEl = must<HTMLElement>('task-card');
 const inspectorTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.inspector-tab'));
 const inspectorPanes = new Map(
@@ -88,7 +85,6 @@ let gridRaf = 0;
 const elements: OpticalElement[] = [];
 let records: ExperimentRecord[] = [];
 let activePreset = 'lens';
-let benchMode = false;
 type Snapshot = { scene: string; selectedId: string | null; preset: string };
 const historyStack = new HistoryStack<Snapshot>();
 let restoring = false;
@@ -152,46 +148,10 @@ function applyView(): void {
   axisLine.setAttribute('y1', '300');
   axisLine.setAttribute('y2', '300');
   axisArrow.setAttribute('points', `${ax.toFixed(2)},300 ${(ax - 13).toFixed(2)},294 ${(ax - 13).toFixed(2)},306`);
-  axisLabel.setAttribute('x', (ax - 34).toFixed(2));
+  axisLabel.setAttribute('x', (ax - 8).toFixed(2));
   axisLabel.setAttribute('y', '290');
   zoomLabel.textContent = `${Math.round(view.scale * 100)}%`;
   scheduleGrid(vb);
-  drawBenchRuler(vb);
-}
-
-function drawBenchRuler(vb = viewBox(view)): void {
-  clearGroup(benchRulerGroup);
-  if (!benchMode) return;
-  const first = Math.ceil((vb.x - BASE_W / 2) / SCALE);
-  const last = Math.floor((vb.x + vb.w - BASE_W / 2) / SCALE);
-  const railY = 326;
-  benchRulerGroup.appendChild(svgEl('line', {
-    x1: vb.x.toFixed(2), y1: String(railY), x2: (vb.x + vb.w).toFixed(2), y2: String(railY), class: 'bench-rail',
-  }));
-  for (let cm = first; cm <= last; cm++) {
-    const x = BASE_W / 2 + cm * SCALE;
-    const major = cm % 5 === 0;
-    benchRulerGroup.appendChild(svgEl('line', {
-      x1: x.toFixed(2), y1: String(railY), x2: x.toFixed(2), y2: String(railY + (major ? 10 : 6)),
-      class: major ? 'bench-tick major' : 'bench-tick',
-    }));
-    if (major) {
-      const label = text(x, railY + 24, `${cm}`, 'bench-label');
-      label.setAttribute('text-anchor', 'middle');
-      benchRulerGroup.appendChild(label);
-    }
-  }
-  benchRulerGroup.appendChild(text(vb.x + 8, railY + 24, 'cm', 'bench-unit'));
-}
-
-function setBenchMode(enabled: boolean): void {
-  benchMode = enabled;
-  document.body.classList.toggle('bench-mode', enabled);
-  benchModeBtn.setAttribute('aria-pressed', String(enabled));
-  benchModeBtn.title = enabled ? '退出光具座模式' : '切换光具座模式';
-  snapHintEl.textContent = enabled ? '光具座模式：元件沿主光轴放置' : '已退出光具座模式';
-  applyView();
-  window.setTimeout(() => { if (!placing) snapHintEl.textContent = ''; }, 1400);
 }
 
 /** 用 rAF 合并网格重绘，滚轮 / 捏合时保持流畅 */
@@ -1012,7 +972,7 @@ function addElement(kind: ElementKind, pos?: Vec2, rotDeg?: number, params?: Rec
   }
   const el: OpticalElement = {
     id: nextId(), kind,
-    position: constrainScenePosition(benchMode ? { x: pos?.x ?? 0, y: 0 } : (pos ?? { x: 0, y: 0 })),
+    position: constrainScenePosition(pos ?? { x: 0, y: 0 }),
     rotation: ((rotDeg ?? 0) * Math.PI) / 180,
     params: initialParams,
   };
@@ -1067,8 +1027,7 @@ function setPlacing(kind: ElementKind | null): void {
 function drawGhost(cm: Vec2 | null): void {
   clearGroup(ghostGroup);
   if (!placing || !cm) return;
-  const { pos: snapped } = snapToAxis(constrainScenePosition(cm));
-  const pos = benchMode ? { x: snapped.x, y: 0 } : snapped;
+  const { pos } = snapToAxis(constrainScenePosition(cm));
   const ghost = createElementNode({
     id: 'ghost', kind: placing, position: pos, rotation: 0, params: defaultParams(placing),
   }, SCALE);
@@ -1093,8 +1052,7 @@ svg.addEventListener('pointerdown', (e) => {
   if (placing) {
     e.stopPropagation();
     const cm = eventToCm(e);
-    const { pos: snappedPos, snapped } = snapToAxis(cm);
-    const pos = benchMode ? { x: snappedPos.x, y: 0 } : snappedPos;
+    const { pos, snapped } = snapToAxis(cm);
     if (!addElement(placing, pos, 0)) return;
     setPlacing(null);
     snapHintEl.textContent = snapped === 'axis' ? '已吸附到主光轴' : '';
@@ -1204,8 +1162,7 @@ window.addEventListener('pointermove', (e: PointerEvent) => {
   const snapResult = e.shiftKey || guideSnap.lockHeight
     ? { pos: constrainScenePosition(guideSnap.pos), snapped: null }
     : snapToAxis(constrainScenePosition(guideSnap.pos));
-  let pos = constrainScenePosition(snapResult.pos);
-  if (benchMode && !e.shiftKey) pos = { x: pos.x, y: 0 };
+  const pos = constrainScenePosition(snapResult.pos);
   const { snapped } = snapResult;
   if (Math.abs(pos.x - el.position.x) > 1e-6 || Math.abs(pos.y - el.position.y) > 1e-6) markGestureChanged();
   el.position = pos;
@@ -1282,10 +1239,17 @@ toggleLensBtn.addEventListener('click', toggleLensType);
 document.getElementById('principal-rays')?.addEventListener('change', refreshOptics);
 must<HTMLButtonElement>('undo').addEventListener('click', undo);
 must<HTMLButtonElement>('redo').addEventListener('click', redo);
-must<HTMLButtonElement>('projection').addEventListener('click', () => document.body.classList.toggle('projection'));
-must<HTMLButtonElement>('contrast').addEventListener('click', () => document.body.classList.toggle('high-contrast'));
-benchModeBtn.addEventListener('click', () => setBenchMode(!benchMode));
-must<HTMLButtonElement>('mobile-panel-toggle').addEventListener('click', () => document.body.classList.toggle('panel-open'));
+for (const [id, className] of [['projection', 'projection'], ['contrast', 'high-contrast']] as const) {
+  const button = must<HTMLButtonElement>(id);
+  button.addEventListener('click', () => {
+    button.setAttribute('aria-pressed', String(document.body.classList.toggle(className)));
+  });
+}
+const mobilePanelToggle = must<HTMLButtonElement>('mobile-panel-toggle');
+mobilePanelToggle.addEventListener('click', () => {
+  const open = document.body.classList.toggle('panel-open');
+  mobilePanelToggle.setAttribute('aria-expanded', String(open));
+});
 must<HTMLButtonElement>('close-shortcuts').addEventListener('click', () => must<HTMLDialogElement>('shortcut-dialog').close());
 document.getElementById('copy-link')?.addEventListener('click', async () => {
   const url = location.href;

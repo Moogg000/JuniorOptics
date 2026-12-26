@@ -806,24 +806,32 @@ function renderAngleTask(sample: OpticalElement, source: OpticalElement): void {
   button.textContent = `记录本次测量 · 已记 ${records.length} 组`;
 }
 
+function setMirrorObjectDistance(mirror: OpticalElement, source: OpticalElement, distance: number): void {
+  source.position = constrainScenePosition(localToWorld(mirror, { x: -distance, y: source.params.height / 2 }));
+  source.rotation = mirror.rotation;
+  updateNodeTransform(source);
+  fitAfterRender = true;
+  select(mirror.id);
+}
+
 function renderMirrorTask(mirror: OpticalElement, src: OpticalElement, warning: string): void {
   const f = focalLength(mirror);
   const u = objectDistance(mirror, src.position);
   const options = f > 0 ? LENS_LAWS.map((law) => ({ label: law.label, distance: law.u*f/8 }))
     : [3,2,1,0.5].map((multiple) => ({ label: `${multiple} |f|`, distance: -multiple*f }));
+  const magnified = !warning && f > 0 && u > 1e-6 && u < f - 1e-6;
+  const explanation = magnified
+    ? '同一物点的反射光在镜前散开。沿反射光往回看，两条虚线在镜后相交，交点就是这个物点的虚像。比较两个 F，虚像正立而且更大。'
+    : '沿主光轴拖动 F 光源。实线表示光路，虚线表示反向延长线或虚像。';
   taskCardEl.innerHTML = `<strong>${elementLabel(mirror.kind)} · F 光源</strong>
     <div class="law-actions mirror-actions">${options.map(({label,distance}) =>
       `<button type="button" class="${Math.abs(distance-u)<1e-6 ? 'active' : ''}">${label}</button>`).join('')}</div>
     <div>${warning || (u <= 1e-6 ? '将物体移至镜前。' : lensImageDescription(f,u))}</div>
-    <div class="hint">沿主光轴拖动 F 光源。实线表示光路，虚线表示反向延长线或虚像。作图采用近轴近似。</div>`;
+    <div class="hint">${explanation}作图采用近轴近似。</div>`;
   taskCardEl.querySelectorAll('button').forEach((btn,i) => {
     btn.onclick = () => {
       saveHistory();
-      src.position = constrainScenePosition(localToWorld(mirror, { x: -options[i].distance, y: src.params.height / 2 }));
-      src.rotation = mirror.rotation;
-      updateNodeTransform(src);
-      fitAfterRender = true;
-      select(mirror.id);
+      setMirrorObjectDistance(mirror, src, options[i].distance);
     };
   });
 }
@@ -1651,6 +1659,11 @@ function openRoute(moveFocus = false): void {
   loadInitial(data);
   if (question) {
     loadPreset(question.preset);
+    if (question.preset === 'concave-mirror') {
+      const mirror = elements.find((el) => el.kind === 'concave-mirror');
+      const source = elements.find((el) => el.kind === 'f-source');
+      if (mirror && source) setMirrorObjectDistance(mirror, source, focalLength(mirror) / 2);
+    }
     historyStack.clear();
   }
   if (moveFocus) must<HTMLElement>('stage-title').focus();

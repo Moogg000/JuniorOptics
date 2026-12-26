@@ -119,6 +119,7 @@ export function drawMirror(g: SVGGElement, mirror: OpticalElement, source: Optic
   }
   const top = result.visible && !transmission.obstruction ? add(result.imageCenter,result.imagePoints[1]) : null;
   const seen = new Set<string>();
+  let extensions = 0;
   for (const seg of segments) {
     if (!seg.guide) continue;
     const k = [seg.a.x, seg.a.y, seg.b.x, seg.b.y].join(',');
@@ -128,13 +129,22 @@ export function drawMirror(g: SVGGElement, mirror: OpticalElement, source: Optic
     const local = worldToLocal(mirror, seg.a);
     const outbound = Math.abs(Math.hypot(local.x + 2*f, local.y) - Math.abs(2*f)) < 1e-6;
     if (length(delta) > 1.1) arrow(g, add(seg.a,scale(dir, Math.min(length(delta)*0.55, outbound ? 6.8 : 9))),dir,'mirror');
-    if (outbound && top && !result.real) line(g, seg.a, at(top.x,top.y), 'virtual-line');
+    if (outbound && top && !result.real) {
+      const cls = f > 0 ? 'virtual-line mirror-backtrace' : 'virtual-line';
+      line(g, seg.a, at(top.x,top.y), cls);
+      extensions++;
+    }
   }
   if (!result.visible || transmission.obstruction) return;
   const points = result.imagePoints.map((offset) => localToWorld(mirror, add(result.imageCenter,offset)));
   const contour = node('g', result.real ? 'mirror-image real' : 'mirror-image virtual', {}) as SVGGElement;
   drawFImage(contour,points,transmission.brightness);
   g.append(contour);
+  if (f > 0 && top && extensions >= 2) {
+    const p = toPx(at(top.x, top.y));
+    g.append(node('circle', 'mirror-backtrace-point', { cx: p.x, cy: p.y, r: 4.5 }));
+    label(g, at(top.x, top.y + 1.15), '反向延长线交点', 'backtrace');
+  }
   label(g, at(result.imageCenter.x, Math.min(-2.2, result.imageCenter.y - source.params.height * result.magnification / 2 - 1.4)),
     result.real ? '实像' : '虚像', 'refraction');
 }

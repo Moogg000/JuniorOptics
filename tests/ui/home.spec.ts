@@ -54,6 +54,26 @@ test('首页生活问题可直接打开预设并验证半遮挡', async ({ page 
   await expect(page.locator('#question-title')).toContainText('遮住半片镜头');
 });
 
+test('化妆镜入口直接标出放大虚像与反向延长线交点', async ({ page }) => {
+  await page.goto('/#experiment=concave-mirror');
+  await expect(page.locator('#question-title')).toContainText('化妆镜');
+  await expect(page.locator('#task-card')).toContainText('正立、放大的虚像');
+  const lines = page.locator('.mirror-backtrace');
+  const point = page.locator('.mirror-backtrace-point');
+  await expect(lines).toHaveCount(2);
+  await expect(point).toBeVisible();
+  await expect(page.locator('.lab-label.backtrace')).toHaveText('反向延长线交点');
+  for (const line of await lines.all()) {
+    await expect(line).toHaveAttribute('x2', (await point.getAttribute('cx'))!);
+    await expect(line).toHaveAttribute('y2', (await point.getAttribute('cy'))!);
+  }
+
+  await page.locator('.mirror-actions button').first().click();
+  await expect(page.locator('.mirror-image.real')).toBeVisible();
+  await expect(point).toHaveCount(0);
+  await expect(lines).toHaveCount(0);
+});
+
 test('手机可进入圆镜和水面实验，也可直接打开常规工作台', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');

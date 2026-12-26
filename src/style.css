@@ -833,6 +833,9 @@ body.high-contrast #screen-view-info > * { color: var(--ink); }
 .mirror-lab .f-source-shape { fill:none; stroke-width:4; }
 .mirror-image .screen-f-image { stroke-width:4; }
 .mirror-image.virtual .screen-f-image { stroke-dasharray:6 5; }
+.mirror-backtrace { stroke-width: 2; stroke-dasharray: 6 4; }
+.mirror-backtrace-point { fill: var(--paper); stroke: var(--accent); stroke-width: 2; }
+.lab-label.backtrace { fill: var(--accent); }
 .lab-label { fill:var(--ink); font-size:16px; font-weight:600; paint-order:stroke; stroke:var(--paper); stroke-width:5px; stroke-linejoin:round; }
 .lab-label.normal { font-size:14px; fill:var(--muted); }
 .lab-normal { stroke:#52657b; stroke-dasharray:7 5; stroke-width:1.6; }

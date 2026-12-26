@@ -266,6 +266,58 @@ html, body {
 }
 .question-art-water i { top: 9%; left: calc(50% - 4px); transform: rotate(25deg); }
 .question-art-water b { top: 48%; left: calc(50% - 15px); height: 37px; transform: rotate(44deg); opacity: .8; }
+.question-art-vanity { background: linear-gradient(140deg, #ebdfd5, #f3e8dd); }
+.question-art-vanity span {
+  top: 9%;
+  left: 50%;
+  width: 65px;
+  height: 72px;
+  transform: translateX(-50%) rotate(-7deg);
+  border: 4px solid #9a6d4d;
+  border-radius: 48% 48% 42% 42%;
+  background: linear-gradient(135deg, #c0dadd 37%, #f6f7ed 38% 49%, #d0e6e2 50%);
+  box-shadow: 4px 5px 12px #50382130;
+}
+.question-art-vanity i, .question-art-vanity b {
+  left: 50%;
+  transform: translateX(-50%);
+  background: #9a6d4d;
+}
+.question-art-vanity i { top: 64%; width: 7px; height: 17px; }
+.question-art-vanity b { top: 78%; width: 47px; height: 7px; border-radius: 6px 6px 2px 2px; }
+.question-art-spectrum { background: linear-gradient(135deg, #183d41, #275b56); }
+.question-art-spectrum span {
+  z-index: 1;
+  inset: 20% calc(50% - 31px) 25%;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  background: linear-gradient(140deg, #eff9ec, #92cfc6 60%, #62a69a);
+}
+.question-art-spectrum i { top: 52%; left: 0; width: 50%; height: 2px; background: #fff8dc; }
+.question-art-spectrum b {
+  inset: 43% 0 10% 52%;
+  background: linear-gradient(#f58173, #f7de8a 27%, #9fd9a2 47%, #87bada 70%, #b59cde);
+  clip-path: polygon(0 11%, 100% 0, 100% 100%, 0 30%);
+}
+.question-art-binoculars { background: linear-gradient(135deg, #dce5cd, #eef0dd); }
+.question-art-binoculars span {
+  top: 44%;
+  left: 50%;
+  width: 38px;
+  height: 13px;
+  transform: translateX(-50%);
+  border-radius: 5px;
+  background: #354b44;
+}
+.question-art-binoculars i, .question-art-binoculars b {
+  top: 23%;
+  width: min(40%, 39px);
+  height: 57px;
+  border: 4px solid #344d46;
+  border-radius: 8px 8px 42% 42%;
+  background: radial-gradient(ellipse at 48% 78%, #8abbb8 7%, #32595d 25%, #1b3234 36%, transparent 37%), linear-gradient(95deg, #536863, #283b37);
+}
+.question-art-binoculars i { right: calc(50% + 4px); transform: rotate(10deg); }
+.question-art-binoculars b { left: calc(50% + 4px); transform: rotate(-10deg); }
 .question-copy { display: flex; flex-direction: column; align-items: flex-start; padding: 14px 18px 17px; }
 .question-topic { margin: 0; color: #28695d; font-size: 12px; font-weight: 700; }
 .question-copy h3 { margin: 7px 0; font-size: clamp(16px, 1.8vw, 22px); line-height: 1.4; }

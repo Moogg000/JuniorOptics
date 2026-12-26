@@ -1,5 +1,38 @@
 import { test, expect } from '@playwright/test';
 
+test.beforeEach(async ({ page }) => {
+  // 固定抽样，避免用例依赖实际随机结果。
+  await page.addInitScript(() => { Math.random = () => 0; });
+});
+
+test('首页每次进入重新抽取三张不同卡片', async ({ page }) => {
+  const cards = page.locator('.question-card');
+  const destinations = () => cards.evaluateAll((links) => links.map((link) => link.getAttribute('href')));
+  await page.goto('/');
+  await expect(cards).toHaveCount(3);
+  const first = await destinations();
+  expect(new Set(first).size).toBe(3);
+
+  await page.getByRole('link', { name: /打开工作台/ }).click();
+  await expect(page.locator('#workbench')).toBeVisible();
+  await page.evaluate(() => { Math.random = () => 0.999; });
+  await page.getByRole('link', { name: '首页', exact: true }).click();
+  await expect(page.getByRole('link', { name: /棱镜怎么让光拐直角/ })).toBeVisible();
+  await expect(cards).toHaveCount(3);
+  const next = await destinations();
+  expect(new Set(next).size).toBe(3);
+  expect(next).not.toEqual(first);
+  await cards.first().click();
+  await expect(page.locator('#question-title')).toContainText('棱镜怎么让光拐直角');
+  await expect(page.locator('#elements .element-prism')).toBeVisible();
+
+  await page.goBack();
+  await expect(page.locator('#home-title')).toBeVisible();
+  await page.reload();
+  await expect(cards).toHaveCount(3);
+  expect(await destinations()).toEqual(first);
+});
+
 test('首页生活问题可直接打开预设并验证半遮挡', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: '从生活里发现光学' })).toBeVisible();

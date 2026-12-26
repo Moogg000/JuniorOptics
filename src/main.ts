@@ -829,7 +829,9 @@ function renderMirrorTask(mirror: OpticalElement, src: OpticalElement, warning: 
 }
 
 function renderTaskCard(reading: FScreenReading | null, warning: string): void {
-  const question = LIFE_QUESTIONS.find(({ preset }) => preset === activePreset);
+  const src = elements.find((e) => e.kind === 'f-source');
+  // 常规工作台同样默认高亮凸透镜预设，只有布置了 F 物体才显示对焦提示。
+  const question = LIFE_QUESTIONS.find(({ preset }) => preset === activePreset && (preset !== 'lens' || src));
   questionGuide.hidden = !question;
   if (question && questionTitle.textContent !== question.title) {
     questionTitle.textContent = question.title;
@@ -839,7 +841,6 @@ function renderTaskCard(reading: FScreenReading | null, warning: string): void {
   const sample = currentSample();
   const beam = elements.find((el) => el.kind === 'point-source');
   const optic = elements.find((el) => isImagingElement(el.kind));
-  const src = elements.find((e) => e.kind === 'f-source');
   if (sample && isSample(sample.kind) && beam && !optic) return renderAngleTask(sample, beam);
   delete taskCardEl.dataset.setup;
   if (optic && isSpherical(optic.kind) && src) return renderMirrorTask(optic, src, warning);
@@ -1528,7 +1529,6 @@ window.addEventListener('keyup', (e) => {
 });
 
 /* ---------- 初始化 ---------- */
-renderHomeQuestions(must<HTMLElement>('question-list'));
 buildToolbox(must<HTMLDivElement>('tool-list'), (kind) => {
   setPlacing(placing === kind ? null : kind);
 });
@@ -1641,6 +1641,7 @@ function openRoute(moveFocus = false): void {
     mobilePanelToggle.setAttribute('aria-expanded', 'false');
   }
   if (showHome) {
+    renderHomeQuestions(must<HTMLElement>('question-list'));
     if (moveFocus) must<HTMLElement>('home-title').focus();
     return;
   }
@@ -1657,4 +1658,7 @@ function openRoute(moveFocus = false): void {
 
 openRoute();
 window.addEventListener('hashchange', () => openRoute(true));
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted && !home.hidden) renderHomeQuestions(must<HTMLElement>('question-list'));
+});
 applyView();

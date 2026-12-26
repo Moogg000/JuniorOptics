@@ -108,6 +108,8 @@ npm run test:all # 引擎、构建、浏览器测试全量执行
 
 ## 部署
 
+教材照片、任务海报、本地导出的 `JuniorOptics-offline.html` 和临时 CI 日志均由仓库的 [`.gitignore`](.gitignore) 统一忽略。文档配图和 Playwright 截图基准仍随源码管理。
+
 推送至 `main` 分支后，GitHub Actions 自动执行 `npm ci → npm test → Playwright UI/视觉测试 → npm run build`，仅所有检查通过后发布到 GitHub Pages。
 
 仓库设置：`Settings → Pages → Source` 选择 **GitHub Actions**。

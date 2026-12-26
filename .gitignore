@@ -5,6 +5,7 @@ DESIGN.md
 node_modules/
 dist/
 dist-ssr/
+/JuniorOptics-offline.html
 
 # 本地环境变量
 *.local
@@ -18,8 +19,11 @@ Thumbs.db
 # 日志
 npm-debug.log*
 yarn-debug.log*
-# 老师任务海报（仅本地保留，不上传）
-要求海报.jpg
+/actions-job-[0-9]*/
+
+# 教材照片和任务海报（仅本地保留）
+/IMG_20261226_*.jpg
+/要求海报.jpg
 
 # 进度文档不上传（仅本地保留）
 PROGRESS.md

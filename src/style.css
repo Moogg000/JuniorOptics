@@ -793,6 +793,12 @@ body.high-contrast #screen-view-info > * { color: var(--ink); }
 .lab-arrow.mirror { fill:#a05a17; }
 .lab-arrow.bounce { fill:#b96054; }
 .lab-origin { fill:white; stroke:var(--ink); stroke-width:2; }
+.apparent-depth-extension { stroke: var(--accent-2); stroke-width: 2; stroke-dasharray: 6 4; }
+.apparent-depth-reference { stroke: var(--muted); stroke-width: 1.4; stroke-dasharray: 1 4; stroke-linecap: round; }
+.depth-point { stroke: var(--accent-2); stroke-width: 2; }
+.depth-point.apparent { fill: var(--paper); }
+.depth-point.actual { fill: var(--accent-2); }
+.lab-label.depth-label { font-size: 15px; fill: var(--accent-2); }
 .grazing { stroke:#c53626; stroke-width:3; stroke-dasharray:8 4; }
 #calc h3 { font-size:14px; margin:9px 0; }
 #calc { font-size:13px; line-height:1.6; }

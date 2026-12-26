@@ -32,11 +32,26 @@ test('手机可进入圆镜和水面实验，也可直接打开常规工作台',
   await page.getByRole('link', { name: '首页', exact: true }).click();
   await page.getByRole('link', { name: /吸管一进水/ }).click();
   await expect(page.locator('#question-step')).toContainText('入射角');
+  const extension = page.locator('.apparent-depth-extension');
+  const apparent = page.locator('.depth-point.apparent');
+  const actual = page.locator('.depth-point.actual');
+  await expect(extension).toBeVisible();
+  await expect(page.getByText('视位置（看起来）', { exact: true })).toBeVisible();
+  await expect(page.getByText('真实位置', { exact: true })).toBeVisible();
+  const initialDepth = await apparent.getAttribute('cy');
   await page.getByRole('button', { name: '实验面板' }).click();
   const angle = page.getByRole('slider', { name: '入射角' });
   await expect(angle).toBeVisible();
   await page.getByRole('button', { name: '30°' }).click();
   await expect(angle).toHaveValue('30');
+  await expect(apparent).not.toHaveAttribute('cy', initialDepth!);
+  expect(Number(await apparent.getAttribute('cy'))).toBeLessThan(Number(await actual.getAttribute('cy')));
+  const x = await apparent.getAttribute('cx');
+  const y = await apparent.getAttribute('cy');
+  await expect(extension).toHaveAttribute('x2', x!);
+  await expect(extension).toHaveAttribute('y2', y!);
+  await angle.press('Home');
+  await expect(extension).toHaveCount(0);
 
   await page.getByRole('link', { name: '首页', exact: true }).click();
   await page.getByRole('link', { name: /打开工作台/ }).click();

@@ -19,7 +19,7 @@ import {
   constrainScenePosition, POSITION_LIMIT,
 } from './engine/scene.js';
 import type { ExperimentRecord } from './engine/scene.js';
-import { drawBoundary, drawMirror } from './render/experiments.js';
+import { drawApparentDepth, drawBoundary, drawMirror } from './render/experiments.js';
 import { PRESETS, aimAtInterface } from './engine/presets.js';
 import { viewBox, zoomAt, panView, fitView, edgeSpeed, BASE_W, BASE_H } from './engine/view.js';
 import type { ViewState } from './engine/view.js';
@@ -499,7 +499,10 @@ function renderOptics(): void {
     calcEl.textContent = warning;
   } else renderCalc(calcEl, target ?? null, elements, images, result.screenHits, target && boundaries.get(target.id));
   drawOverlay(images, result.segments, blockedId);
-  if (guided && boundary) drawBoundary(overlayGroup, boundary, sample);
+  if (guided && boundary) {
+    drawBoundary(overlayGroup, boundary, sample);
+    if (sample.kind === 'water-tank') drawApparentDepth(overlayGroup, boundary, sample, result.segments);
+  }
   if (mirror && source) drawMirror(overlayGroup, mirror, source, result.segments, transmission);
   renderScreenView(screenViewSvg, screenViewInfo, toggleLensBtn, elements, reading, transmission.brightness, warning);
   updateShareUrl();

@@ -1,5 +1,5 @@
 import { type BoundaryReading, type OpticalElement, localToWorld, worldToLocal, isSpherical, elementLabel } from '../engine/elements.js';
-import { type Vec2, add, scale, sub, normalize, length, rotate, cross, dot } from '../engine/vector.js';
+import { type Vec2, add, scale, sub, normalize, length, rotate, cross, dot, perp, lerp } from '../engine/vector.js';
 import { computeFImage, focalLength } from '../engine/image.js';
 import type { FTransmission } from '../engine/trace.js';
 import type { Segment } from '../engine/ray.js';
@@ -57,6 +57,47 @@ export function drawBoundary(g: SVGElement, b: BoundaryReading, sample: OpticalE
   if (b.reflectance > 0) arrow(g, at(reflected, 5.3), reflected, 'bounce');
   const p = toPx(point);
   g.append(node('circle', 'lab-origin', { cx: p.x, cy: p.y, r: 4 }));
+}
+
+export function drawApparentDepth(g: SVGElement, b: BoundaryReading, tank: OpticalElement, segments: Segment[]): void {
+  const { point, normal, incoming, transmitted } = b;
+  const tangent = perp(normal);
+  const acrossSurface = dot(incoming, tangent);
+  // 只对从空气斜射入水面的光路作图。缸壁命中与垂直入射不显示本作图。
+  if (b.inside || !transmitted || b.index <= 1 || Math.abs(acrossSurface) < 1e-6 ||
+      Math.abs(worldToLocal(tank, point).y - tank.params.w / 2) > 1e-6) return;
+
+  const underwater = segments.find(({ a, b: end }) => {
+    const delta = sub(end, a);
+    return length(sub(a, point)) < 1e-6 && dot(delta, transmitted) > 0 &&
+      Math.abs(cross(delta, transmitted)) < 1e-6;
+  });
+  if (!underwater) return;
+
+  const actual = lerp(point, underwater.b, 0.8);
+  const offset = dot(sub(actual, point), tangent);
+  // 倒看时，空气段是出射光。向水下延长，与物点所在的垂线相交得到视位置。
+  const apparent = add(point, scale(incoming, offset / acrossSurface));
+  const guide = node('g', 'apparent-depth', {
+    role: 'img', 'aria-label': '水下物点的实际位置与较浅的视位置',
+  });
+  line(guide, point, apparent, 'virtual-line apparent-depth-extension');
+  line(guide, actual, apparent, 'apparent-depth-reference');
+
+  for (const [position, cls, caption, dy] of [
+    [apparent, 'apparent', '视位置（看起来）', -7],
+    [actual, 'actual', '真实位置', 17],
+  ] as const) {
+    const { x, y } = toPx(position);
+    guide.append(node('circle', `depth-point ${cls}`, { cx: x, cy: y, r: 5 }));
+    const left = apparent.x < point.x;
+    const captionNode = node('text', `lab-label depth-label ${cls}`, {
+      x: x + (left ? -9 : 9), y: y + dy, 'text-anchor': left ? 'end' : 'start',
+    });
+    captionNode.textContent = caption;
+    guide.append(captionNode);
+  }
+  g.append(guide);
 }
 
 export function drawMirror(g: SVGGElement, mirror: OpticalElement, source: OpticalElement, segments: Segment[], transmission: FTransmission): void {

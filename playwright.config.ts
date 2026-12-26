@@ -4,7 +4,7 @@ export default defineConfig({
   testDir: './tests/ui',
   timeout: 30_000,
   fullyParallel: false,
-  reporter: 'list',
+  reporter: process.env.GITHUB_ACTIONS ? [['list'], ['github']] : 'list',
   snapshotPathTemplate: '{testDir}/{testFilePath}-snapshots/{arg}{ext}',
   use: {
     baseURL: 'http://127.0.0.1:4173/',

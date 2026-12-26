@@ -943,10 +943,20 @@ test('预设自动适配视野，手动适配包含远处的旋转元件', async
   await page.locator('#zoom-out').click();
   await page.locator('[data-preset="lens"]').click();
   await expect(zoom).toHaveText('80%');
-  for (const id of ['lens', 'convex-mirror', 'water-index', 'tir-prism']) {
-    for (let i = 0; i < 7; i++) await page.locator('#zoom-in').click();
-    await page.locator(`[data-preset="${id}"]`).click();
-    await expect.poll(fits).toBe(true);
+  const presets = page.locator('[data-preset]');
+  for (const button of await presets.all()) {
+    const id = await button.getAttribute('data-preset');
+    await page.locator('#workbench').hover();
+    await page.mouse.wheel(0, -3000);
+    await expect(zoom).toHaveText('400%');
+    await button.click();
+    await expect(button).toHaveAttribute('aria-current', 'true');
+    if (id === 'free') {
+      await expect(zoom).toHaveText('100%');
+      await expect(page.locator('#elements .element')).toHaveCount(0);
+    } else {
+      await expect.poll(fits, { message: `预设 ${id} 应完整显示` }).toBe(true);
+    }
   }
   await page.goto(`/#config=${sceneCode({version: 2, elements: [-1,1].map(sign => ({
     kind:'screen', pos:[180 * sign, 190 * sign], rot: Math.PI / 4, params: { W: 20 },

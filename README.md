@@ -131,3 +131,7 @@ npm run test:all # 引擎、构建、浏览器测试全量执行
 ## 说明
 
 界面文案遵循初中物理口径：折射只给入射角 / 折射角读数与定性结论，成像公式按初中表述给出；球面镜成像公式放在"拓展"折叠内，默认收起。
+
+## 许可证
+
+本项目采用 [MIT + No Capture License（MITNC-1.1）](LICENSE)。除许可证第 2 节定义的 Excluded Party 外，任何人均可免费使用、复制、修改、发布、分发、再许可或销售本项目；再分发的作品须保留完整许可证、SPDX 标识和署名。该许可证为 source-available，**不是** OSI 认可的开源许可证。有关 Excluded Party、禁止用途和全部条款，请参阅 [LICENSE](LICENSE)。
